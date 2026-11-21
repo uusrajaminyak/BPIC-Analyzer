@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+dist/
+build/
+
+# IDE
+.vscode/
+.idea/
+
+# Large BPIC17 datasets (keep sample_data/synthetic_edge_cases.xes tracked)
+*.xes.gz
+*BPI*2017*.xes
+data/
+exports/
+*.csv
