@@ -1,4 +1,4 @@
-"""Application state controller coordinating LogContext, cached results, and QThreadPool jobs."""
+"""Application state controller coordinating raw/active logs, filters, discovery, and workers."""
 
 from __future__ import annotations
 
@@ -12,10 +12,27 @@ from bpic17_analyzer.core.analyzers.ex11_7 import analyze_exercise_11_7
 from bpic17_analyzer.core.analyzers.ex11_15 import analyze_exercise_11_15
 from bpic17_analyzer.core.analyzers.ex11_18 import analyze_exercise_11_18
 from bpic17_analyzer.core.analyzers.ex11_22 import analyze_exercise_11_22
-from bpic17_analyzer.core.exporter import export_cases_csv, export_summary_csv
+from bpic17_analyzer.core.discovery import (
+    DiscoveryAlgorithm,
+    DiscoveryResult,
+    discover_alpha,
+    discover_inductive,
+)
+from bpic17_analyzer.core.evaluation import EvaluationResult, evaluate_model
+from bpic17_analyzer.core.exporter import (
+    export_cases_csv,
+    export_discovery_evaluation_csv,
+    export_summary_csv,
+)
+from bpic17_analyzer.core.filters import (
+    FilterExecutionSummary,
+    FilterRule,
+    apply_filter_pipeline,
+)
 from bpic17_analyzer.core.loader import load_xes_log
 from bpic17_analyzer.core.models import AnalysisResult, LogContext, OverviewResult
 from bpic17_analyzer.core.overview import compute_overview
+from bpic17_analyzer.core.petri_layout import PetriGraphLayout, compute_petri_net_layout
 from bpic17_analyzer.services.worker import BackgroundWorker
 
 
@@ -24,10 +41,15 @@ class AppStateController(QObject):
 
     busyChanged = Signal(bool, str)
     statusMessage = Signal(str)
-    logLoaded = Signal(object, object)  # (LogContext, OverviewResult)
+    logLoaded = Signal(object, object)  # (raw LogContext, OverviewResult)
     logLoadFailed = Signal(str)
+    activeLogChanged = Signal(object, object, object)  # (active LogContext, OverviewResult, FilterExecutionSummary | None)
     analysisCompleted = Signal(str, object)  # (group_key, result or dict[str, AnalysisResult])
     analysisReset = Signal(str)  # group_key
+    discoveryCleared = Signal()
+    discoveryCompleted = Signal(object, object)  # (DiscoveryResult, PetriGraphLayout)
+    evaluationCleared = Signal()
+    evaluationCompleted = Signal(object)  # (EvaluationResult)
     exportCompleted = Signal(str)  # output file path string
     errorOccurred = Signal(str)
 
@@ -36,21 +58,70 @@ class AppStateController(QObject):
         self._thread_pool = QThreadPool.globalInstance()
         self._active_workers: set[BackgroundWorker] = set()
         self._is_busy = False
-        self._log_context: LogContext | None = None
+
+        # Stage 2 separation: raw_log_ctx (immutable full import) vs active_log_ctx (working log)
+        self._raw_log_ctx: LogContext | None = None
+        self._raw_overview: OverviewResult | None = None
+        self._active_log_ctx: LogContext | None = None
         self._overview: OverviewResult | None = None
+        self._active_filter_rules: list[FilterRule] = []
+        self._active_filter_summary: FilterExecutionSummary | None = None
+
+        # Stage 1 exercise cache
         self._results: dict[str, AnalysisResult] = {}
+
+        # Stage 2 single active model & evaluation (strict anti-stale policy)
+        self._active_discovery: DiscoveryResult | None = None
+        self._active_layout: PetriGraphLayout | None = None
+        self._active_evaluation: EvaluationResult | None = None
 
     @property
     def is_busy(self) -> bool:
         return self._is_busy
 
     @property
+    def raw_log_context(self) -> LogContext | None:
+        return self._raw_log_ctx
+
+    @property
+    def active_log_context(self) -> LogContext | None:
+        return self._active_log_ctx
+
+    @property
     def log_context(self) -> LogContext | None:
-        return self._log_context
+        """Backward-compatible alias pointing to the active working LogContext."""
+        return self._active_log_ctx
 
     @property
     def overview(self) -> OverviewResult | None:
         return self._overview
+
+    @property
+    def active_filter_rules(self) -> list[FilterRule]:
+        return list(self._active_filter_rules)
+
+    @property
+    def active_filter_summary(self) -> FilterExecutionSummary | None:
+        return self._active_filter_summary
+
+    @property
+    def is_filtered(self) -> bool:
+        return (
+            self._active_filter_summary is not None
+            and self._active_filter_summary.applied_rule_count > 0
+        )
+
+    @property
+    def active_discovery(self) -> DiscoveryResult | None:
+        return self._active_discovery
+
+    @property
+    def active_layout(self) -> PetriGraphLayout | None:
+        return self._active_layout
+
+    @property
+    def active_evaluation(self) -> EvaluationResult | None:
+        return self._active_evaluation
 
     @property
     def results(self) -> dict[str, AnalysisResult]:
@@ -59,6 +130,9 @@ class AppStateController(QObject):
     def get_result(self, code: str) -> AnalysisResult | None:
         return self._results.get(code)
 
+    # ------------------------------------------------------------------
+    # Import & General-Purpose Filter Studio
+    # ------------------------------------------------------------------
     def import_log(self, file_path: Path | str) -> bool:
         """Load and index a .xes or .xes.gz file asynchronously."""
         path = Path(file_path)
@@ -71,11 +145,120 @@ class AppStateController(QObject):
             on_error=self._handle_import_error,
         )
 
+    def apply_filters(self, rules: Sequence[FilterRule]) -> bool:
+        """Apply Disco-style case-level filter rules to raw_log_ctx asynchronously."""
+        if self._raw_log_ctx is None:
+            self.errorOccurred.emit("Import an event log before applying filters.")
+            return False
+
+        raw_ctx = self._raw_log_ctx
+        rule_list = list(rules)
+        return self._launch_task(
+            task_id="apply_filters",
+            busy_label="Applying Filter Studio pipeline...",
+            fn=self._apply_filters_worker,
+            args=(raw_ctx, rule_list),
+            on_success=self._handle_filter_success,
+            on_error=self._handle_generic_error,
+        )
+
+    def reset_filters(self) -> None:
+        """Reset active working log back to raw_log_ctx immediately without re-importing."""
+        if self._is_busy or self._raw_log_ctx is None or self._raw_overview is None:
+            return
+        self._active_log_ctx = self._raw_log_ctx
+        self._overview = self._raw_overview
+        self._active_filter_rules = []
+        self._active_filter_summary = None
+        self._clear_derived_state()
+        self.activeLogChanged.emit(self._active_log_ctx, self._overview, None)
+        self.statusMessage.emit(
+            f"Filter reset to Full Log ({self._overview.total_cases:,} cases)."
+        )
+
+    # ------------------------------------------------------------------
+    # Stage 2: Process Discovery & Model Evaluation (One Model at a Time)
+    # ------------------------------------------------------------------
+    def run_discovery(self, algorithm: DiscoveryAlgorithm) -> bool:
+        """Discover a Petri net (Alpha or Inductive) and compute Graphviz layout asynchronously."""
+        if self._active_log_ctx is None:
+            self.errorOccurred.emit("Import an event log before running Process Discovery.")
+            return False
+        if self._active_log_ctx.events_df.empty:
+            self.errorOccurred.emit(
+                "Active working log has 0 retained cases. Adjust or reset filters first."
+            )
+            return False
+
+        # Anti-stale policy: immediately clear previous model and evaluation before running
+        self._clear_discovery_and_evaluation()
+
+        ctx = self._active_log_ctx
+        is_filtered = self.is_filtered
+        filter_desc = (
+            " AND ".join(self._active_filter_summary.active_rule_summaries)
+            if is_filtered and self._active_filter_summary
+            else "Full Log"
+        )
+        label = (
+            "Alpha Miner (Default)"
+            if algorithm == "alpha"
+            else "Inductive Miner (noise_threshold=0.0)"
+        )
+        return self._launch_task(
+            task_id=f"discover_{algorithm}",
+            busy_label=f"Discovering Petri net with {label}...",
+            fn=self._discover_and_layout_worker,
+            args=(ctx, algorithm, is_filtered, filter_desc),
+            on_success=self._handle_discovery_success,
+            on_error=self._handle_generic_error,
+        )
+
+    def run_evaluation(self, *, soundness_timeout_seconds: float | None = 30.0) -> bool:
+        """Evaluate soundness and 4 quality dimensions on the active discovered model."""
+        if self._active_log_ctx is None or self._active_discovery is None:
+            self.errorOccurred.emit("Discover a Petri net model before running evaluation.")
+            return False
+
+        # Anti-stale policy: clear previous evaluation immediately
+        self._active_evaluation = None
+        self.evaluationCleared.emit()
+
+        ctx = self._active_log_ctx
+        disc = self._active_discovery
+        return self._launch_task(
+            task_id="evaluate_model",
+            busy_label=f"Evaluating soundness & quality metrics for {disc.algorithm_label}...",
+            fn=evaluate_model,
+            args=(ctx, disc),
+            kwargs={"soundness_timeout_seconds": soundness_timeout_seconds},
+            on_success=self._handle_evaluation_success,
+            on_error=self._handle_generic_error,
+        )
+
+    def export_discovery_report(self, output_path: Path | str) -> bool:
+        """Export active discovery & evaluation report to CSV in background."""
+        if self._active_discovery is None:
+            self.errorOccurred.emit("Discover a Petri net model before exporting metrics CSV.")
+            return False
+        path = Path(output_path)
+        return self._launch_task(
+            task_id="export_discovery_report",
+            busy_label=f"Exporting experiment report to {path.name}...",
+            fn=export_discovery_evaluation_csv,
+            args=(self._active_discovery, self._active_evaluation, path),
+            on_success=self._handle_export_success,
+            on_error=self._handle_generic_error,
+        )
+
+    # ------------------------------------------------------------------
+    # Stage 1: FBPM Chapter 11 Preset Analyses
+    # ------------------------------------------------------------------
     def run_exercise_11_7(self) -> bool:
-        if self._log_context is None:
+        if self._active_log_ctx is None:
             self.errorOccurred.emit("Import an event log before running Exercise 11.7.")
             return False
-        ctx = self._log_context
+        ctx = self._active_log_ctx
         return self._launch_task(
             task_id="run_11_7",
             busy_label="Running Exercise 11.7 (A-E)...",
@@ -123,10 +306,10 @@ class AppStateController(QObject):
 
     def export_all_summary(self, output_path: Path | str) -> bool:
         """Ensure all 8 mandatory answers are computed and export summary CSV in background."""
-        if self._log_context is None:
+        if self._active_log_ctx is None:
             self.errorOccurred.emit("Import an event log before exporting summary CSV.")
             return False
-        ctx = self._log_context
+        ctx = self._active_log_ctx
         existing = dict(self._results)
         path = Path(output_path)
         return self._launch_task(
@@ -166,6 +349,20 @@ class AppStateController(QObject):
         """Wait for all active QThreadPool tasks to finish (primarily for tests)."""
         return self._thread_pool.waitForDone(timeout_ms)
 
+    # ------------------------------------------------------------------
+    # Internal Helpers & Worker Callbacks
+    # ------------------------------------------------------------------
+    def _clear_discovery_and_evaluation(self) -> None:
+        self._active_discovery = None
+        self._active_layout = None
+        self._active_evaluation = None
+        self.discoveryCleared.emit()
+        self.evaluationCleared.emit()
+
+    def _clear_derived_state(self) -> None:
+        self._results.clear()
+        self._clear_discovery_and_evaluation()
+
     def _run_single_exercise(
         self,
         *,
@@ -174,10 +371,10 @@ class AppStateController(QObject):
         busy_label: str,
         fn: Callable[[LogContext], AnalysisResult],
     ) -> bool:
-        if self._log_context is None:
+        if self._active_log_ctx is None:
             self.errorOccurred.emit(f"Import an event log before running Exercise {code}.")
             return False
-        ctx = self._log_context
+        ctx = self._active_log_ctx
         return self._launch_task(
             task_id=task_id,
             busy_label=busy_label,
@@ -196,13 +393,14 @@ class AppStateController(QObject):
         args: tuple[Any, ...],
         on_success: Callable[[str, Any], None],
         on_error: Callable[[str, str], None],
+        kwargs: dict[str, Any] | None = None,
     ) -> bool:
         if self._is_busy:
             self.statusMessage.emit("Another background task is currently running.")
             return False
 
         self._set_busy(True, busy_label)
-        worker = BackgroundWorker(task_id, fn, *args)
+        worker = BackgroundWorker(task_id, fn, *args, **(kwargs or {}))
         self._active_workers.add(worker)
 
         def _cleanup_and_succeed(tid: str, payload: Any) -> None:
@@ -230,6 +428,39 @@ class AppStateController(QObject):
         ctx = load_xes_log(path)
         overview = compute_overview(ctx)
         return ctx, overview
+
+    @staticmethod
+    def _apply_filters_worker(
+        raw_ctx: LogContext,
+        rules: list[FilterRule],
+    ) -> tuple[LogContext, OverviewResult, list[FilterRule], FilterExecutionSummary]:
+        filtered_ctx, summary = apply_filter_pipeline(raw_ctx, rules)
+        overview = compute_overview(filtered_ctx)
+        return filtered_ctx, overview, rules, summary
+
+    @staticmethod
+    def _discover_and_layout_worker(
+        ctx: LogContext,
+        algorithm: DiscoveryAlgorithm,
+        is_filtered: bool,
+        filter_desc: str,
+    ) -> tuple[DiscoveryResult, PetriGraphLayout]:
+        if algorithm == "alpha":
+            disc = discover_alpha(ctx, is_filtered=is_filtered, filter_desc=filter_desc)
+        else:
+            disc = discover_inductive(
+                ctx,
+                is_filtered=is_filtered,
+                filter_desc=filter_desc,
+                noise_threshold=0.0,
+            )
+        layout = compute_petri_net_layout(
+            disc.net,
+            disc.initial_marking,
+            disc.final_marking,
+            activity_frequencies=disc.activity_frequencies,
+        )
+        return disc, layout
 
     @staticmethod
     def _compute_missing_and_export_summary(
@@ -263,10 +494,15 @@ class AppStateController(QObject):
 
     def _handle_import_success(self, _tid: str, payload: Any) -> None:
         ctx, overview = payload
-        self._log_context = ctx
+        self._raw_log_ctx = ctx
+        self._raw_overview = overview
+        self._active_log_ctx = ctx
         self._overview = overview
-        self._results.clear()
+        self._active_filter_rules = []
+        self._active_filter_summary = None
+        self._clear_derived_state()
         self.logLoaded.emit(ctx, overview)
+        self.activeLogChanged.emit(ctx, overview, None)
         self.statusMessage.emit(
             f"Loaded {ctx.file_path.name}: {overview.total_cases:,} cases, "
             f"{overview.total_events:,} events."
@@ -275,6 +511,39 @@ class AppStateController(QObject):
     def _handle_import_error(self, _tid: str, message: str) -> None:
         self.logLoadFailed.emit(message)
         self.statusMessage.emit("Import failed. Previous log state preserved.")
+
+    def _handle_filter_success(self, _tid: str, payload: Any) -> None:
+        filtered_ctx, overview, rules, summary = payload
+        self._active_log_ctx = filtered_ctx
+        self._overview = overview
+        self._active_filter_rules = list(rules)
+        self._active_filter_summary = summary if summary.applied_rule_count > 0 else None
+        self._clear_derived_state()
+        self.activeLogChanged.emit(filtered_ctx, overview, self._active_filter_summary)
+        self.statusMessage.emit(
+            f"Filter applied: {summary.retained_case_count:,} / {summary.original_case_count:,} "
+            f"cases retained ({summary.retained_case_percentage:.1f}%)."
+        )
+
+    def _handle_discovery_success(self, _tid: str, payload: Any) -> None:
+        disc, layout = payload
+        self._active_discovery = disc
+        self._active_layout = layout
+        self._active_evaluation = None
+        self.discoveryCompleted.emit(disc, layout)
+        self.statusMessage.emit(
+            f"Discovered {disc.algorithm_label} in {disc.discovery_time_seconds:.4f}s "
+            f"({disc.place_count} places, {disc.transition_count} transitions, {disc.arc_count} arcs)."
+        )
+
+    def _handle_evaluation_success(self, _tid: str, payload: Any) -> None:
+        ev: EvaluationResult = payload
+        self._active_evaluation = ev
+        self.evaluationCompleted.emit(ev)
+        self.statusMessage.emit(
+            f"Evaluation finished in {ev.evaluation_time_seconds:.2f}s "
+            f"(Soundness: {ev.soundness.status})."
+        )
 
     def _handle_11_7_success(self, _tid: str, payload: Any) -> None:
         results_dict: dict[str, AnalysisResult] = payload

@@ -1,9 +1,10 @@
-"""CSV export utilities (F07) using UTF-8 with BOM for Microsoft Excel compatibility."""
+"""CSV export utilities (F07 & F11-F12) using UTF-8 with BOM for Excel compatibility."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -62,4 +63,63 @@ def export_cases_csv(
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     result.matched_cases_df.to_csv(path, index=False, encoding="utf-8-sig")
+    return path
+
+
+def export_discovery_evaluation_csv(
+    discovery: Any,
+    evaluation: Any | None,
+    output_path: Path | str,
+) -> Path:
+    """Export discovery metadata, soundness, and 4 quality metrics (with honest N/A) to CSV."""
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _fmt_metric(metric: Any | None) -> tuple[str, str]:
+        if metric is None:
+            return "N/A", "Evaluation not run"
+        if metric.status == "OK" and metric.value is not None:
+            return f"{metric.value:.6f}", metric.detail
+        return "N/A", str(metric.error_message or "Metric unavailable")
+
+    fit_val, fit_note = _fmt_metric(None if evaluation is None else evaluation.fitness)
+    prec_val, prec_note = _fmt_metric(None if evaluation is None else evaluation.precision)
+    gen_val, gen_note = _fmt_metric(None if evaluation is None else evaluation.generalization)
+    simp_val, simp_note = _fmt_metric(None if evaluation is None else evaluation.simplicity)
+
+    sound_status = "N/A" if evaluation is None else evaluation.soundness.status
+    sound_diag = (
+        "Evaluation not run"
+        if evaluation is None
+        else evaluation.soundness.diagnostics_summary
+    )
+    eval_sec = "" if evaluation is None else f"{evaluation.evaluation_time_seconds:.4f}"
+
+    row = {
+        "algorithm": discovery.algorithm_label,
+        "parameters": str(discovery.parameters),
+        "pm4py_version": discovery.pm4py_version,
+        "dataset_scope": "Filtered Subset" if discovery.is_filtered_subset else "Full Log",
+        "filter_description": discovery.filter_description,
+        "evaluated_cases": int(discovery.evaluated_case_count),
+        "evaluated_events": int(discovery.evaluated_event_count),
+        "discovery_time_seconds": f"{discovery.discovery_time_seconds:.6f}",
+        "places": int(discovery.place_count),
+        "transitions": int(discovery.transition_count),
+        "silent_transitions": int(discovery.silent_transition_count),
+        "arcs": int(discovery.arc_count),
+        "soundness_status": sound_status,
+        "soundness_diagnostics": sound_diag,
+        "fitness_log_fitness": fit_val,
+        "fitness_note": fit_note,
+        "precision_tbr": prec_val,
+        "precision_note": prec_note,
+        "generalization_tbr": gen_val,
+        "generalization_note": gen_note,
+        "simplicity_petri_net": simp_val,
+        "simplicity_note": simp_note,
+        "evaluation_time_seconds": eval_sec,
+    }
+    df = pd.DataFrame([row])
+    df.to_csv(path, index=False, encoding="utf-8-sig")
     return path

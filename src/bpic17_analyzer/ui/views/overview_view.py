@@ -163,17 +163,28 @@ class OverviewView(QWidget):
             subtext=f"{len(overview.activity_frequency_df)} unique activities",
         )
         self._kpi_mean_ct.set_value(
-            f"{overview.mean_cycle_time_days:.2f} days",
-            subtext=f"Median: {overview.median_cycle_time_days:.2f} days",
-            tooltip=f"Exact mean: {overview.mean_cycle_time_days:.6f} days",
+            f"{overview.mean_cycle_time_days:.2f} days" if overview.total_cases > 0 else "N/A",
+            subtext=(
+                f"Median: {overview.median_cycle_time_days:.2f} days"
+                if overview.total_cases > 0
+                else "0 retained cases"
+            ),
+            tooltip=(
+                f"Exact mean: {overview.mean_cycle_time_days:.6f} days"
+                if overview.total_cases > 0
+                else ""
+            ),
         )
-        min_str = overview.min_timestamp.strftime("%Y-%m-%d")
-        max_str = overview.max_timestamp.strftime("%Y-%m-%d")
-        self._kpi_timespan.set_value(
-            f"{min_str} to {max_str}",
-            subtext="UTC normalized",
-            tooltip=f"{overview.min_timestamp.isoformat()} to {overview.max_timestamp.isoformat()}",
-        )
+        if pd.notna(overview.min_timestamp) and pd.notna(overview.max_timestamp):
+            min_str = overview.min_timestamp.strftime("%Y-%m-%d")
+            max_str = overview.max_timestamp.strftime("%Y-%m-%d")
+            self._kpi_timespan.set_value(
+                f"{min_str} to {max_str}",
+                subtext="UTC normalized",
+                tooltip=f"{overview.min_timestamp.isoformat()} to {overview.max_timestamp.isoformat()}",
+            )
+        else:
+            self._kpi_timespan.set_value("-", subtext="No events in active log", tooltip="")
 
         if log_ctx.validation.has_lifecycle:
             self._lc_badge.setText("Lifecycle: Detected")
