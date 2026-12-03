@@ -12,12 +12,12 @@ from typing import Any, Literal
 
 NodeType = Literal["place", "transition", "silent_transition"]
 
-_PLACE_SIZE = 44.0
-_SILENT_WIDTH = 22.0
-_SILENT_HEIGHT = 46.0
-_TRANSITION_MIN_WIDTH = 110.0
-_TRANSITION_HEIGHT = 44.0
-_DOT_SCALE = 1.45
+_PLACE_SIZE = 54.0
+_SILENT_WIDTH = 28.0
+_SILENT_HEIGHT = 56.0
+_TRANSITION_MIN_WIDTH = 148.0
+_TRANSITION_HEIGHT = 56.0
+_DOT_SCALE = 1.25
 
 
 @dataclass(frozen=True)
@@ -181,7 +181,7 @@ def _extract_deterministic_graph(
             }
         else:
             lbl = str(trans.label)
-            est_width = max(_TRANSITION_MIN_WIDTH, min(220.0, len(lbl) * 7.8 + 28.0))
+            est_width = max(_TRANSITION_MIN_WIDTH, min(260.0, len(lbl) * 9.5 + 36.0))
             node_specs[nid] = {
                 "node_id": nid,
                 "pm4py_name": str(trans.name),
@@ -220,7 +220,7 @@ def _build_dot_source(
 ) -> str:
     lines = [
         "digraph PetriNet {",
-        '  graph [rankdir=LR, nodesep=0.55, ranksep=0.75, pad=0.3];',
+        '  graph [rankdir=LR, nodesep=0.35, ranksep=0.55, pad=0.25];',
         '  node [fixedsize=true];',
     ]
     for nid, spec in node_specs.items():

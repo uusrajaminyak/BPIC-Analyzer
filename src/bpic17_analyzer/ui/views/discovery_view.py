@@ -60,10 +60,11 @@ class _QualityMetricCard(QFrame):
     def set_metric(self, metric: MetricValue) -> None:
         if metric.status == "OK" and metric.value is not None:
             self._value_lbl.setText(f"{metric.value:.4f}")
-            self._value_lbl.setToolTip(f"Exact value: {metric.value:.6f}")
+            self._value_lbl.setToolTip(f"Exact: {metric.value:.6f}\n{metric.detail}")
             self._status_badge.setText("OK")
             self._status_badge.setStyleSheet(badge_stylesheet("success"))
-            self._detail_lbl.setText(f"{metric.detail} ({self._default_description})")
+            self._detail_lbl.setText(self._default_description)
+            self._detail_lbl.setToolTip(metric.detail)
         else:
             self._value_lbl.setText("N/A")
             self._value_lbl.setToolTip(metric.error_message or "Metric unavailable")
@@ -71,6 +72,7 @@ class _QualityMetricCard(QFrame):
             self._status_badge.setStyleSheet(badge_stylesheet("warn"))
             reason = metric.error_message or "Computation unavailable"
             self._detail_lbl.setText(f"Reason: {reason}")
+            self._detail_lbl.setToolTip(reason)
 
     def reset(self) -> None:
         self._value_lbl.setText("-")
@@ -94,86 +96,60 @@ class DiscoveryView(QWidget):
         self._has_model = False
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setContentsMargins(20, 14, 20, 14)
         layout.setSpacing(10)
 
-        # Page header & control bar
-        top_row = QHBoxLayout()
-        top_row.setSpacing(10)
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        title = QLabel("Process Discovery & Model Evaluation")
-        title.setObjectName("PageTitle")
-        subtitle = QLabel(
-            "Discover Petri nets on the Active Working Log (one model at a time), simulate "
-            "tokens interactively, and evaluate Soundness + 4 quality dimensions via PM4Py."
-        )
-        subtitle.setObjectName("PageSubtitle")
-        subtitle.setWordWrap(True)
-        title_box.addWidget(title)
-        title_box.addWidget(subtitle)
-        top_row.addLayout(title_box, 1)
-        layout.addLayout(top_row)
-
-        # Algorithm & Action Control Bar
+        # Compact Algorithm & Action Control Bar (title inline)
         ctrl_card = QFrame()
         ctrl_card.setObjectName("Card")
         ctrl = QHBoxLayout(ctrl_card)
         ctrl.setContentsMargins(12, 8, 12, 8)
         ctrl.setSpacing(8)
 
-        alg_lbl = QLabel("Algorithm:")
-        alg_lbl.setObjectName("KpiTitle")
+        title = QLabel("Process Discovery")
+        title.setObjectName("SectionTitle")
+
         self._alg_combo = QComboBox()
         self._alg_combo.addItem("Alpha Miner (Default)", userData="alpha")
         self._alg_combo.addItem("Inductive Miner (noise_threshold=0.0)", userData="inductive")
-        self._alg_combo.currentIndexChanged.connect(self._update_param_badge)
-
-        self._param_badge = QLabel("Baseline: Default parameters")
-        self._param_badge.setStyleSheet(badge_stylesheet("info"))
 
         self._run_btn = QPushButton("Run Discovery")
         self._run_btn.setObjectName("PrimaryButton")
         self._run_btn.clicked.connect(self._emit_run_discovery)
 
-        self._eval_btn = QPushButton("Evaluate Model")
+        self._eval_btn = QPushButton("Evaluate")
         self._eval_btn.setEnabled(False)
         self._eval_btn.clicked.connect(self.evaluateRequested.emit)
 
-        self._png_btn = QPushButton("Export PNG")
+        self._png_btn = QPushButton("PNG")
+        self._png_btn.setToolTip("Export Petri Net as high-resolution PNG")
         self._png_btn.setEnabled(False)
         self._png_btn.clicked.connect(self.exportPngRequested.emit)
 
-        self._svg_btn = QPushButton("Export SVG")
+        self._svg_btn = QPushButton("SVG")
+        self._svg_btn.setToolTip("Export Petri Net as vector SVG")
         self._svg_btn.setEnabled(False)
         self._svg_btn.clicked.connect(self.exportSvgRequested.emit)
 
-        self._csv_btn = QPushButton("Export Metrics CSV")
+        self._csv_btn = QPushButton("Metrics CSV")
+        self._csv_btn.setToolTip("Export discovery metadata, soundness, and quality metrics")
         self._csv_btn.setEnabled(False)
         self._csv_btn.clicked.connect(self.exportMetricsCsvRequested.emit)
 
-        for w in (
-            alg_lbl,
-            self._alg_combo,
-            self._param_badge,
-        ):
-            ctrl.addWidget(w)
+        ctrl.addWidget(title)
+        ctrl.addWidget(self._alg_combo)
         ctrl.addStretch(1)
         for btn in (self._run_btn, self._eval_btn, self._png_btn, self._svg_btn, self._csv_btn):
             ctrl.addWidget(btn)
         layout.addWidget(ctrl_card)
 
-        # Experiment Metadata Strip
+        # Compact Experiment Metadata Strip
         meta_card = QFrame()
-        meta_card.setObjectName("Card")
+        meta_card.setObjectName("AuditPanel")
         meta_layout = QHBoxLayout(meta_card)
-        meta_layout.setContentsMargins(12, 8, 12, 8)
-        meta_layout.setSpacing(14)
-        self._meta_label = QLabel(
-            "Experiment Metadata: No model discovered yet. Select an algorithm and click Run Discovery."
-        )
+        meta_layout.setContentsMargins(12, 6, 12, 6)
+        self._meta_label = QLabel("Select an algorithm and click Run Discovery.")
         self._meta_label.setObjectName("KpiSubtext")
-        self._meta_label.setWordWrap(True)
         self._meta_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         meta_layout.addWidget(self._meta_label, 1)
         layout.addWidget(meta_card)
@@ -219,26 +195,14 @@ class DiscoveryView(QWidget):
         eval_layout.addWidget(sound_card)
 
         # 4 Quality Dimension Cards (F12)
-        q_title = QLabel("Quality Dimensions (F12 - PM4Py Default)")
+        q_title = QLabel("Quality Metrics")
         q_title.setObjectName("SectionTitle")
         eval_layout.addWidget(q_title)
 
-        self._card_fitness = _QualityMetricCard(
-            "Fitness (Token-Based Replay)",
-            "Replay fidelity of observed log traces on the discovered Petri net (log_fitness).",
-        )
-        self._card_precision = _QualityMetricCard(
-            "Precision (Token-Based Replay)",
-            "Penalizes excess behavior permitted by the model but absent in the log.",
-        )
-        self._card_generalization = _QualityMetricCard(
-            "Generalization (TBR)",
-            "Estimates how reliably the model generalizes to unseen process instances.",
-        )
-        self._card_simplicity = _QualityMetricCard(
-            "Simplicity (Petri Net)",
-            "Inverse arc-degree compactness of the discovered Petri net structure.",
-        )
+        self._card_fitness = _QualityMetricCard("Fitness", "Replay fidelity (log_fitness)")
+        self._card_precision = _QualityMetricCard("Precision", "Avoids unobserved behavior")
+        self._card_generalization = _QualityMetricCard("Generalization", "Reliability on unseen traces")
+        self._card_simplicity = _QualityMetricCard("Simplicity", "Inverse arc-degree compactness")
         for card in (
             self._card_fitness,
             self._card_precision,
@@ -280,12 +244,12 @@ class DiscoveryView(QWidget):
         self._has_model = True
         scope = "Filtered Subset" if discovery.is_filtered_subset else "Full Log"
         self._meta_label.setText(
-            f"Algorithm: {discovery.algorithm_label}  |  Scope: {scope} ({discovery.filter_description})  |  "
-            f"Cases: {discovery.evaluated_case_count:,}  |  Events: {discovery.evaluated_event_count:,}  |  "
-            f"Discovery Time: {discovery.discovery_time_seconds:.4f}s  |  PM4Py: {discovery.pm4py_version}  |  "
-            f"Structure: {discovery.place_count} places, {discovery.transition_count} transitions "
-            f"({discovery.silent_transition_count} silent tau), {discovery.arc_count} arcs"
+            f"{discovery.algorithm_label}  |  {scope} ({discovery.evaluated_case_count:,} cases, "
+            f"{discovery.evaluated_event_count:,} events)  |  {discovery.discovery_time_seconds:.4f}s  |  "
+            f"{discovery.place_count}P / {discovery.transition_count}T ({discovery.silent_transition_count} tau) / "
+            f"{discovery.arc_count}A  |  PM4Py {discovery.pm4py_version}"
         )
+        self._meta_label.setToolTip(f"Filter Scope: {discovery.filter_description}")
         self._canvas.set_model(
             discovery.net,
             discovery.initial_marking,

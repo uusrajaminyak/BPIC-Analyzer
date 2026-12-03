@@ -323,6 +323,44 @@ def test_discovery_view_canvas_simulator_evaluation_and_exports(
     assert controller.active_discovery is not None
     assert controller.active_discovery.algorithm == "alpha"
 
+    # Case Explorer dynamic activity filter: hides preset combo when no presets ran
+    explorer = window._explorer_view
+    assert explorer._source_combo.isVisible() is False
+    activity_items = [
+        explorer._activity_combo.itemText(i) for i in range(explorer._activity_combo.count())
+    ]
+    assert activity_items[0] == "All Activities"
+    assert "O_Refused" in activity_items
+    refused_idx = explorer._activity_combo.findData("O_Refused")
+    assert refused_idx > 0
+    explorer._activity_combo.setCurrentIndex(refused_idx)
+    assert explorer._case_list_model.rowCount() == 1
+
+    # Auto-Play safety step limit stops infinite token generation on unbounded/looping nets
+    from pm4py.objects.petri_net.obj import Marking, PetriNet
+    from pm4py.objects.petri_net.utils import petri_utils
+    from bpic17_analyzer.core.petri_layout import compute_petri_net_layout
+
+    unbounded_net = PetriNet("unbounded_test")
+    p_start = PetriNet.Place("start")
+    p_end = PetriNet.Place("end")
+    t_gen = PetriNet.Transition("t_gen", "Generator")
+    unbounded_net.places.add(p_start)
+    unbounded_net.places.add(p_end)
+    unbounded_net.transitions.add(t_gen)
+    petri_utils.add_arc_from_to(t_gen, p_end, unbounded_net)
+    im = Marking({p_start: 1})
+    fm = Marking({p_end: 1})
+    canvas.set_model(unbounded_net, im, fm, compute_petri_net_layout(unbounded_net, im, fm))
+    canvas.set_simulator_active(True)
+    canvas._toggle_auto_play()
+    assert canvas._auto_timer.isActive() is True
+    for _ in range(canvas.AUTO_PLAY_STEP_LIMIT):
+        canvas._on_auto_play_tick()
+    assert canvas._auto_timer.isActive() is False
+    assert canvas._sim_badge.text() == "Paused (Limit)"
+    assert "Auto-Play paused" in canvas._sim_banner_label.text()
+
     window.close()
 
 

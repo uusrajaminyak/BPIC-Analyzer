@@ -63,22 +63,12 @@ class FilterStudioView(QWidget):
         self._rules: list[FilterRule] = []
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(12)
 
-        header = QVBoxLayout()
-        header.setSpacing(2)
         title = QLabel("Filter Studio")
         title.setObjectName("PageTitle")
-        subtitle = QLabel(
-            "Compose dynamic case-level filters on any XES event log without cutting traces. "
-            "The resulting Active Working Log feeds Overview, Case Explorer, and Process Discovery."
-        )
-        subtitle.setObjectName("PageSubtitle")
-        subtitle.setWordWrap(True)
-        header.addWidget(title)
-        header.addWidget(subtitle)
-        layout.addLayout(header)
+        layout.addWidget(title)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
@@ -139,9 +129,9 @@ class FilterStudioView(QWidget):
 
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(10)
-        self._kpi_cases = KpiCard("Retained Cases", "-", tag="SUBSET")
-        self._kpi_events = KpiCard("Retained Events", "-", tag="EVENTS")
-        self._kpi_duration = KpiCard("Filtered Mean Duration (days)", "-", tag="UNFILTERED TRACE")
+        self._kpi_cases = KpiCard("Retained Cases", "-")
+        self._kpi_events = KpiCard("Retained Events", "-")
+        self._kpi_duration = KpiCard("Mean Duration", "-")
         for card in (self._kpi_cases, self._kpi_events, self._kpi_duration):
             kpi_row.addWidget(card, 1)
         right_layout.addLayout(kpi_row)

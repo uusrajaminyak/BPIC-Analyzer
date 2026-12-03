@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -153,21 +154,12 @@ class MainWindow(QMainWindow):
         self._nav_buttons: dict[str, QPushButton] = {}
         nav_groups = [
             (
-                "GENERAL WORKSPACE",
+                "WORKSPACE",
                 [
                     ("overview", "Overview"),
                     ("filters", "Filter Studio"),
                     ("explorer", "Case Explorer"),
                     ("discovery", "Process Discovery"),
-                ],
-            ),
-            (
-                "FBPM CH.11 (BPIC17)",
-                [
-                    ("11.7", "Exercise 11.7 (A-E)"),
-                    ("11.15", "Exercise 11.15"),
-                    ("11.18", "Exercise 11.18"),
-                    ("11.22", "Exercise 11.22"),
                 ],
             ),
         ]
@@ -185,6 +177,24 @@ class MainWindow(QMainWindow):
                 layout.addWidget(btn)
 
         layout.addStretch(1)
+
+        # Discreet Presets menu at bottom of sidebar to keep Stage 1 BPIC17 accessible without clutter
+        presets_menu = QMenu(self)
+        presets_menu.addAction("Exercise 11.7 (A-E)", lambda: self.navigate_to("11.7"))
+        presets_menu.addAction("Exercise 11.15", lambda: self.navigate_to("11.15"))
+        presets_menu.addAction("Exercise 11.18", lambda: self.navigate_to("11.18"))
+        presets_menu.addAction("Exercise 11.22", lambda: self.navigate_to("11.22"))
+        presets_menu.addSeparator()
+        self._export_summary_action = presets_menu.addAction(
+            "Export All Summary CSV", self._prompt_export_all_summary
+        )
+        self._export_summary_action.setEnabled(False)
+
+        self._presets_btn = QPushButton("Presets (FBPM Ch.11)")
+        self._presets_btn.setObjectName("NavButton")
+        self._presets_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._presets_btn.setMenu(presets_menu)
+        layout.addWidget(self._presets_btn)
         return sidebar
 
     def _build_topbar(self) -> QFrame:
@@ -220,14 +230,10 @@ class MainWindow(QMainWindow):
         self._import_btn.setObjectName("PrimaryButton")
         self._import_btn.clicked.connect(self._prompt_import_xes)
 
-        self._export_all_btn = QPushButton("Export All Summary")
-        self._export_all_btn.setEnabled(False)
-        self._export_all_btn.clicked.connect(self._prompt_export_all_summary)
-
         self._about_btn = QPushButton("About")
         self._about_btn.clicked.connect(self._show_about_dialog)
 
-        for btn in (self._import_btn, self._export_all_btn, self._about_btn):
+        for btn in (self._import_btn, self._about_btn):
             layout.addWidget(btn)
 
         return topbar
@@ -309,7 +315,7 @@ class MainWindow(QMainWindow):
         self._progress_bar.setVisible(busy)
         self._import_btn.setEnabled(not busy)
         self._reset_filter_btn.setEnabled(not busy)
-        self._export_all_btn.setEnabled(
+        self._export_summary_action.setEnabled(
             (not busy) and (self._controller.active_log_context is not None)
         )
         self._discovery_view.set_busy(busy)
@@ -317,16 +323,9 @@ class MainWindow(QMainWindow):
             self._status_label.setText(message)
 
     def _on_log_loaded(self, raw_ctx: LogContext, _overview: OverviewResult) -> None:
-        self._file_label.setText(f"Active File: {raw_ctx.file_path.name}")
+        self._file_label.setText(raw_ctx.file_path.name)
         self._filter_studio_view.configure_for_raw_log(raw_ctx)
         self.navigate_to("overview")
-
-        if raw_ctx.validation.warnings:
-            QMessageBox.warning(
-                self,
-                "Event Log Schema Warnings",
-                "\n\n".join(raw_ctx.validation.warnings),
-            )
 
     def _on_active_log_changed(
         self,
@@ -337,7 +336,7 @@ class MainWindow(QMainWindow):
         self._stats_label.setText(
             f"{overview.total_cases:,} cases  |  {overview.total_events:,} events"
         )
-        self._export_all_btn.setEnabled(overview.total_cases > 0)
+        self._export_summary_action.setEnabled(overview.total_cases > 0)
 
         self._filter_badge.setVisible(True)
         if filter_summary is not None and filter_summary.applied_rule_count > 0:

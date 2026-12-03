@@ -36,24 +36,14 @@ class Exercise117View(QWidget):
         self._active_category = "11.7_C"
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(12)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(10)
 
         # Header + action buttons
         top_row = QHBoxLayout()
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        title = QLabel("Exercise 11.7 (A - E) - Case Outcomes & Cycle Times")
+        title = QLabel("Exercise 11.7 (A - E)")
         title.setObjectName("PageTitle")
-        subtitle = QLabel(
-            "Compare total cases, overall cycle time, contains(O_Accepted / O_Refused), "
-            "and endpoint(O_Cancelled) using pre-filter full-trace durations."
-        )
-        subtitle.setObjectName("PageSubtitle")
-        subtitle.setWordWrap(True)
-        title_box.addWidget(title)
-        title_box.addWidget(subtitle)
-        top_row.addLayout(title_box, 1)
+        top_row.addWidget(title, 1)
 
         self._export_cat_btn = QPushButton("Export Active Category CSV")
         self._export_cat_btn.setEnabled(False)
@@ -77,11 +67,11 @@ class Exercise117View(QWidget):
         # 5 Result Cards (A - E)
         cards_row = QHBoxLayout()
         cards_row.setSpacing(10)
-        self._card_a = KpiCard("11.7 A - Total Cases", "-", tag="ALL CASES")
-        self._card_b = KpiCard("11.7 B - Mean Cycle Time", "-", tag="ALL CASES")
-        self._card_c = KpiCard("11.7 C - Successful", "-", tag="CONTAINS: O_Accepted")
-        self._card_d = KpiCard("11.7 D - Unsuccessful", "-", tag="CONTAINS: O_Refused")
-        self._card_e = KpiCard("11.7 E - Canceled", "-", tag="ENDPOINT: O_Cancelled")
+        self._card_a = KpiCard("11.7 A - Total Cases", "-")
+        self._card_b = KpiCard("11.7 B - Mean Time", "-")
+        self._card_c = KpiCard("11.7 C - Successful", "-", tag="CONTAINS")
+        self._card_d = KpiCard("11.7 D - Unsuccessful", "-", tag="CONTAINS")
+        self._card_e = KpiCard("11.7 E - Canceled", "-", tag="ENDPOINT")
         for card in (self._card_a, self._card_b, self._card_c, self._card_d, self._card_e):
             cards_row.addWidget(card, 1)
         layout.addLayout(cards_row)

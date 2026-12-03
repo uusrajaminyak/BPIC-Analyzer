@@ -33,23 +33,13 @@ class Exercise1122View(QWidget):
         super().__init__(parent)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(12)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(10)
 
         top_row = QHBoxLayout()
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        title = QLabel("Exercise 11.22 - O_Cancelled Eventually Followed By O_Accepted")
+        title = QLabel("Exercise 11.22 - O_Cancelled -> O_Accepted")
         title.setObjectName("PageTitle")
-        subtitle = QLabel(
-            "Trace-level ordering (i < j, non-adjacent allowed, not an endpoint filter) "
-            "with explicit active-log denominator and evidence event pairs."
-        )
-        subtitle.setObjectName("PageSubtitle")
-        subtitle.setWordWrap(True)
-        title_box.addWidget(title)
-        title_box.addWidget(subtitle)
-        top_row.addLayout(title_box, 1)
+        top_row.addWidget(title, 1)
 
         self._export_btn = QPushButton("Export Cases CSV")
         self._export_btn.setEnabled(False)
@@ -67,9 +57,9 @@ class Exercise1122View(QWidget):
 
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(12)
-        self._kpi_matched = KpiCard("Matched Cases", "-", tag="EVENTUALLY FOLLOWS")
-        self._kpi_pct = KpiCard("Percentage of Active Log", "-", tag="SHARE")
-        self._kpi_denom = KpiCard("Total Active Cases (Denominator)", "-", tag="DENOMINATOR")
+        self._kpi_matched = KpiCard("Matched Cases", "-")
+        self._kpi_pct = KpiCard("Share of Active Log", "-")
+        self._kpi_denom = KpiCard("Total Cases", "-")
         for card in (self._kpi_matched, self._kpi_pct, self._kpi_denom):
             kpi_row.addWidget(card, 1)
         layout.addLayout(kpi_row)

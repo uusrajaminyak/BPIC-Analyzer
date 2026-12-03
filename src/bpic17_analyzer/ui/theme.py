@@ -40,9 +40,9 @@ FONT_MONO_FAMILY = "Cascadia Mono"
 # Geometry
 MIN_WINDOW_WIDTH = 1200
 MIN_WINDOW_HEIGHT = 760
-SIDEBAR_WIDTH = 230
-TOPBAR_HEIGHT = 56
-STATUSBAR_HEIGHT = 28
+SIDEBAR_WIDTH = 240
+TOPBAR_HEIGHT = 54
+STATUSBAR_HEIGHT = 26
 TABLE_ROW_HEIGHT = 32
 
 
@@ -106,9 +106,9 @@ def build_app_stylesheet() -> str:
 
     QLabel#SidebarTitle {{
         color: #FFFFFF;
-        font-size: 12pt;
+        font-size: 10.5pt;
         font-weight: 700;
-        letter-spacing: 0.5px;
+        letter-spacing: 0.3px;
     }}
 
     QLabel#SidebarSubtitle {{
@@ -169,42 +169,48 @@ def build_app_stylesheet() -> str:
 
     QLabel#PageTitle {{
         color: {TEXT_PRIMARY};
-        font-size: 18pt;
+        font-size: 15.5pt;
         font-weight: 700;
     }}
 
     QLabel#PageSubtitle {{
         color: {TEXT_SECONDARY};
-        font-size: 10pt;
+        font-size: 9.5pt;
     }}
 
     QLabel#SectionTitle {{
         color: {TEXT_PRIMARY};
-        font-size: 12pt;
+        font-size: 10.5pt;
         font-weight: 600;
     }}
 
-    QFrame#Card, QFrame#KpiCard, QFrame#AuditPanel, QFrame#EmptyStateCard {{
+    QFrame#Card, QFrame#KpiCard, QFrame#EmptyStateCard {{
         background-color: {BG_SURFACE};
         border: 1px solid {BORDER_SUBTLE};
         border-radius: 8px;
     }}
 
+    QFrame#AuditPanel {{
+        background-color: #F8FAFC;
+        border: 1px solid {BORDER_SUBTLE};
+        border-radius: 6px;
+    }}
+
     QLabel#KpiTitle {{
         color: {TEXT_SECONDARY};
-        font-size: 9.5pt;
+        font-size: 9pt;
         font-weight: 600;
     }}
 
     QLabel#KpiValue {{
         color: {TEXT_PRIMARY};
-        font-size: 20pt;
+        font-size: 17pt;
         font-weight: 700;
     }}
 
     QLabel#KpiSubtext {{
         color: {TEXT_MUTED};
-        font-size: 9pt;
+        font-size: 8.5pt;
     }}
 
     QLabel#TagPill {{
@@ -357,6 +363,28 @@ def build_app_stylesheet() -> str:
         border-radius: 6px;
         padding: 6px 8px;
         font-size: 9.5pt;
+    }}
+
+    QMenu {{
+        background-color: {BG_SURFACE};
+        color: {TEXT_PRIMARY};
+        border: 1px solid #CBD5E1;
+        padding: 4px;
+    }}
+
+    QMenu::item {{
+        padding: 6px 16px;
+        border-radius: 4px;
+        color: {TEXT_PRIMARY};
+    }}
+
+    QMenu::item:selected {{
+        background-color: #DBEAFE;
+        color: {TEXT_PRIMARY};
+    }}
+
+    QMenu::item:disabled {{
+        color: {TEXT_MUTED};
     }}
 
     QTableView {{
