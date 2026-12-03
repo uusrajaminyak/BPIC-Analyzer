@@ -1,4 +1,4 @@
-"""BPIC17 Event Log Analyzer desktop application package."""
+"""Process Mining Studio desktop application package (Stage 1 & Stage 2)."""
 
-__app_name__ = "BPIC17 Event Log Analyzer"
-__version__ = "0.1.0"
+__app_name__ = "Process Mining Studio"
+__version__ = "2.0.0"

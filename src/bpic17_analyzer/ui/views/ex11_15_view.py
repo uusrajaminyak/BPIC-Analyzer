@@ -35,23 +35,13 @@ class Exercise1115View(QWidget):
         self._has_lifecycle = True
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(12)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(10)
 
         top_row = QHBoxLayout()
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        title = QLabel("Exercise 11.15 - Repeated Fraud Assessment (Complete-Only)")
+        title = QLabel("Exercise 11.15 - Repeated Fraud Assessment")
         title.setObjectName("PageTitle")
-        subtitle = QLabel(
-            "Cases where 'W_Assess Potential Fraud' (case-insensitive exact match) "
-            "has >= 2 occurrences with lifecycle:transition == 'complete'."
-        )
-        subtitle.setObjectName("PageSubtitle")
-        subtitle.setWordWrap(True)
-        title_box.addWidget(title)
-        title_box.addWidget(subtitle)
-        top_row.addLayout(title_box, 1)
+        top_row.addWidget(title, 1)
 
         self._export_btn = QPushButton("Export Cases CSV")
         self._export_btn.setEnabled(False)
@@ -81,9 +71,9 @@ class Exercise1115View(QWidget):
 
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(12)
-        self._kpi_matched = KpiCard("Matched Cases", "-", tag="COMPLETE >= 2")
-        self._kpi_total = KpiCard("Total Active Cases", "-", tag="DENOMINATOR")
-        self._kpi_events = KpiCard("Qualifying Complete Events", "-", tag="EVIDENCE")
+        self._kpi_matched = KpiCard("Matched Cases", "-")
+        self._kpi_total = KpiCard("Total Cases", "-")
+        self._kpi_events = KpiCard("Complete Events", "-")
         for card in (self._kpi_matched, self._kpi_total, self._kpi_events):
             kpi_row.addWidget(card, 1)
         layout.addLayout(kpi_row)

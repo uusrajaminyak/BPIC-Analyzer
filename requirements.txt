@@ -1,3 +1,5 @@
+# Python 3.11 or 3.12 (Windows 64-bit)
+# External system prerequisite: Graphviz (`dot` binary in PATH or C:\Program Files\Graphviz\bin\dot.exe)
 pm4py==2.7.23.13
 pandas==3.1.1
 numpy==2.5.5

@@ -1,4 +1,4 @@
-"""Case Explorer view (F07): O(1) trace inspection and visual evidence highlighting."""
+"""Case Explorer view (F07): O(1) trace inspection with dynamic log-driven activity filtering."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QGridLayout,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QSplitter,
@@ -17,24 +16,25 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from bpic17_analyzer.core.constants import ACTIVITY_COL, CASE_ID_COL
 from bpic17_analyzer.core.explorer import build_trace_display_df, get_case_metadata
 from bpic17_analyzer.core.models import AnalysisResult, LogContext
 from bpic17_analyzer.ui.models.dataframe_model import CaseFilterProxyModel, DataFrameTableModel
 from bpic17_analyzer.ui.views import bind_case_table, configure_table_view, extract_selected_case_id
 
-SOURCE_OPTIONS: list[tuple[str, str]] = [
-    ("all", "All Cases"),
-    ("11.7_C", "11.7 C - Successful (O_Accepted)"),
-    ("11.7_D", "11.7 D - Unsuccessful (O_Refused)"),
-    ("11.7_E", "11.7 E - Canceled (Endpoint O_Cancelled)"),
-    ("11.15", "11.15 - Repeated Fraud Complete"),
-    ("11.18", "11.18 - Same-Resource Fraud Complete"),
-    ("11.22", "11.22 - O_Cancelled -> O_Accepted"),
-]
+# Display labels used ONLY when an optional FBPM Ch.11 preset has actually been executed
+_PRESET_LABELS: dict[str, str] = {
+    "11.7_C": "Preset 11.7 C - Successful",
+    "11.7_D": "Preset 11.7 D - Unsuccessful",
+    "11.7_E": "Preset 11.7 E - Canceled",
+    "11.15": "Preset 11.15 - Repeated Activity",
+    "11.18": "Preset 11.18 - Same-Resource",
+    "11.22": "Preset 11.22 - Sequence Match",
+}
 
 
 class CaseExplorerView(QWidget):
-    """Split-pane Case Explorer for searching cases and inspecting chronological event traces."""
+    """Split-pane Case Explorer with dynamic activity filtering and chronological trace inspection."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -42,25 +42,16 @@ class CaseExplorerView(QWidget):
         self._results: dict[str, AnalysisResult] = {}
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(12)
 
-        header = QVBoxLayout()
-        header.setSpacing(2)
         title = QLabel("Case Explorer")
         title.setObjectName("PageTitle")
-        subtitle = QLabel(
-            "Inspect full chronological traces with O(1) slice lookup and highlighted "
-            "evidence events from any exercise."
-        )
-        subtitle.setObjectName("PageSubtitle")
-        header.addWidget(title)
-        header.addWidget(subtitle)
-        layout.addLayout(header)
+        layout.addWidget(title)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        # Left Panel (~310px): source selector, search box, case list
+        # Left Panel (~310px): dynamic activity filter, optional preset subset, search, case list
         left_panel = QWidget()
         left_panel.setMinimumWidth(280)
         left_panel.setMaximumWidth(400)
@@ -68,14 +59,25 @@ class CaseExplorerView(QWidget):
         left_layout.setContentsMargins(0, 0, 8, 0)
         left_layout.setSpacing(8)
 
-        src_lbl = QLabel("Case Source Filter")
-        src_lbl.setObjectName("KpiTitle")
-        left_layout.addWidget(src_lbl)
+        act_lbl = QLabel("Filter by Activity")
+        act_lbl.setObjectName("KpiTitle")
+        left_layout.addWidget(act_lbl)
+
+        self._activity_combo = QComboBox()
+        self._activity_combo.addItem("All Activities", userData="")
+        self._activity_combo.currentIndexChanged.connect(self._reload_case_list)
+        left_layout.addWidget(self._activity_combo)
+
+        # Dynamic Preset Subset filter (hidden unless user has run a Ch.11 preset)
+        self._source_label = QLabel("Preset Evidence Subset")
+        self._source_label.setObjectName("KpiTitle")
+        self._source_label.setVisible(False)
+        left_layout.addWidget(self._source_label)
 
         self._source_combo = QComboBox()
-        for code, label in SOURCE_OPTIONS:
-            self._source_combo.addItem(label, userData=code)
+        self._source_combo.addItem("All Active Cases", userData="all")
         self._source_combo.currentIndexChanged.connect(self._reload_case_list)
+        self._source_combo.setVisible(False)
         left_layout.addWidget(self._source_combo)
 
         self._search_input = QLineEdit()
@@ -121,7 +123,7 @@ class CaseExplorerView(QWidget):
         self._meta_duration = self._add_meta_field(meta_grid, 0, 2, "Duration (days)")
         self._meta_start = self._add_meta_field(meta_grid, 1, 0, "Start Time (UTC)")
         self._meta_end = self._add_meta_field(meta_grid, 1, 1, "End Time (UTC)")
-        self._meta_context = self._add_meta_field(meta_grid, 1, 2, "Evidence Context")
+        self._meta_context = self._add_meta_field(meta_grid, 1, 2, "Filter Context")
 
         right_layout.addWidget(meta_card)
 
@@ -155,19 +157,29 @@ class CaseExplorerView(QWidget):
     def set_log_context(self, log_ctx: LogContext) -> None:
         self._log_ctx = log_ctx
         self._results.clear()
-        self._source_combo.setCurrentIndex(0)
+        self._rebuild_activity_options(log_ctx)
+        self._rebuild_preset_options()
         self._reload_case_list()
 
     def update_results(self, results: dict[str, AnalysisResult]) -> None:
         self._results = dict(results)
+        self._rebuild_preset_options()
         self._reload_case_list()
 
     def focus_case(self, case_id: str, source_code: str = "all") -> None:
-        """Select the requested source filter and highlight case_id in the trace panel."""
+        """Select the requested subset (if available) and highlight case_id in the trace panel."""
+        # Reset activity filter so the target case is always visible
+        self._activity_combo.blockSignals(True)
+        self._activity_combo.setCurrentIndex(0)
+        self._activity_combo.blockSignals(False)
+
+        self._source_combo.blockSignals(True)
         idx = self._source_combo.findData(source_code)
-        if idx >= 0:
-            self._source_combo.setCurrentIndex(idx)
+        self._source_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self._source_combo.blockSignals(False)
+
         self._search_input.setText("")
+        self._reload_case_list()
 
         # Find case_id inside proxy model
         col_idx = self._case_list_model.column_index("case_id")
@@ -181,6 +193,43 @@ class CaseExplorerView(QWidget):
                     break
 
         self._render_case_trace(case_id)
+
+    def _rebuild_activity_options(self, log_ctx: LogContext) -> None:
+        self._activity_combo.blockSignals(True)
+        self._activity_combo.clear()
+        self._activity_combo.addItem("All Activities", userData="")
+        if not log_ctx.events_df.empty and ACTIVITY_COL in log_ctx.events_df.columns:
+            activities = sorted(
+                log_ctx.events_df[ACTIVITY_COL].dropna().astype(str).unique().tolist()
+            )
+            for act in activities:
+                self._activity_combo.addItem(act, userData=act)
+        self._activity_combo.setCurrentIndex(0)
+        self._activity_combo.blockSignals(False)
+
+    def _rebuild_preset_options(self) -> None:
+        prev_code = str(self._source_combo.currentData() or "all")
+        available_codes = [
+            code for code in _PRESET_LABELS if code in self._results
+        ]
+        for code in sorted(self._results):
+            if code not in available_codes and code not in ("11.7_A", "11.7_B"):
+                available_codes.append(code)
+
+        self._source_combo.blockSignals(True)
+        self._source_combo.clear()
+        self._source_combo.addItem("All Active Cases", userData="all")
+        for code in available_codes:
+            label = _PRESET_LABELS.get(code, f"Preset {code}")
+            self._source_combo.addItem(label, userData=code)
+
+        has_presets = len(available_codes) > 0
+        self._source_label.setVisible(has_presets)
+        self._source_combo.setVisible(has_presets)
+
+        idx = self._source_combo.findData(prev_code)
+        self._source_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self._source_combo.blockSignals(False)
 
     def _add_meta_field(self, grid: QGridLayout, row: int, col: int, label_text: str) -> QLabel:
         box = QVBoxLayout()
@@ -202,29 +251,41 @@ class CaseExplorerView(QWidget):
             self._clear_trace()
             return
 
-        source_code = str(self._source_combo.currentData())
+        source_code = str(self._source_combo.currentData() or "all")
+        selected_activity = str(self._activity_combo.currentData() or "")
         summary_df = self._log_ctx.case_summary_df
+        total_active = len(summary_df)
 
-        if source_code == "all":
+        if source_code == "all" or source_code not in self._results:
             list_df = summary_df[["case_id", "event_count", "duration_days"]].copy()
         else:
-            res = self._results.get(source_code)
-            if res is None:
-                list_df = pd.DataFrame(columns=["case_id", "event_count", "duration_days"])
-                self._case_count_label.setText(
-                    f"Exercise {source_code} not run yet"
-                )
-                self._case_list_model.set_dataframe(list_df)
-                self._clear_trace()
-                return
-            matched_ids = set(res.matched_cases_df["case_id"].astype(str)) if not res.matched_cases_df.empty else set()
+            res = self._results[source_code]
+            matched_ids = (
+                set(res.matched_cases_df["case_id"].astype(str))
+                if not res.matched_cases_df.empty
+                else set()
+            )
             list_df = summary_df[summary_df["case_id"].isin(matched_ids)][
                 ["case_id", "event_count", "duration_days"]
             ].copy()
 
+        if selected_activity and not list_df.empty:
+            events_df = self._log_ctx.events_df
+            act_case_ids = set(
+                events_df.loc[
+                    events_df[ACTIVITY_COL].astype(str) == selected_activity, CASE_ID_COL
+                ]
+                .astype(str)
+                .unique()
+            )
+            list_df = list_df[list_df["case_id"].isin(act_case_ids)].copy()
+
         self._case_list_model.set_dataframe(list_df)
         self._case_list_table.resizeColumnsToContents()
-        self._case_count_label.setText(f"{len(list_df):,} case(s)")
+        if selected_activity or (source_code != "all" and source_code in self._results):
+            self._case_count_label.setText(f"{len(list_df):,} of {total_active:,} case(s)")
+        else:
+            self._case_count_label.setText(f"{len(list_df):,} case(s)")
 
         if self._case_list_proxy.rowCount() > 0:
             self._case_list_table.selectRow(0)
@@ -251,14 +312,18 @@ class CaseExplorerView(QWidget):
             self._clear_trace()
             return
 
-        source_code = str(self._source_combo.currentData())
+        source_code = str(self._source_combo.currentData() or "all")
+        selected_activity = str(self._activity_combo.currentData() or "")
         evidence_orders: list[int] | None = None
-        context_text = "Full Trace (No Exercise Highlight)"
         if source_code != "all" and source_code in self._results:
             res = self._results[source_code]
             evidence_orders = res.evidence_map.get(case_id)
             ev_len = len(evidence_orders) if evidence_orders else 0
-            context_text = f"{source_code} ({ev_len} evidence event(s))"
+            context_text = f"Preset {source_code} ({ev_len} evidence event(s))"
+        elif selected_activity:
+            context_text = f"Contains '{selected_activity}'"
+        else:
+            context_text = "Active Log"
 
         meta = get_case_metadata(self._log_ctx, case_id)
         self._meta_case_id.setText(meta["case_id"])

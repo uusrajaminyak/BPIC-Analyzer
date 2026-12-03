@@ -1,47 +1,55 @@
-# BPIC17 Event Log Analyzer
+# Process Mining Studio (Desktop Analytics, Discovery & Evaluation)
 
-Desktop Process Mining application built with Python, PM4Py, pandas, and PySide6 to dynamically analyze XES event logs (`.xes` / `.xes.gz`) and answer the mandatory Chapter 11 exercises from *Fundamentals of Business Process Management* (FBPM) on the BPI Challenge 2017 dataset.
-
----
-
-## Features & Scope
-
-- **XES Import & Schema Validation (`F01`)**: Native Windows file dialog for `.xes` and `.xes.gz`, parsed via `pm4py.read_xes`, with mandatory column validation (`case:concept:name`, `concept:name`, `time:timestamp`), optional attribute detection (`lifecycle:transition`, `org:resource`), UTC timestamp normalization, and deterministic canonical sorting.
-- **Event Log Overview (`F02`)**: Total unique cases, total events, log UTC time span, mean and median cycle times (in days), activity frequency table, and a searchable/sortable virtualized table of all cases.
-- **Exercise 11.7 A-E (`F03`)**:
-  - `11.7 A`: Total unique cases.
-  - `11.7 B`: Mean cycle time across all unique cases (days, including `0.0`-day traces).
-  - `11.7 C`: Successful cases (`contains` `O_Accepted`) and mean full-trace cycle time.
-  - `11.7 D`: Unsuccessful cases (`contains` `O_Refused`) and mean full-trace cycle time (non-exclusive with C).
-  - `11.7 E`: Canceled cases (`endpoint` == `O_Cancelled`) and mean full-trace cycle time.
-- **Exercise 11.15 (`F04`)**: Cases with `>= 2` `complete` occurrences (`lifecycle:transition == "complete"`) of `W_Assess Potential Fraud` (trimmed, case-insensitive exact match).
-- **Exercise 11.18 (`F05`)**: Unique cases with `>= 2` `complete` occurrences of `W_Assess Potential Fraud` performed by the same identified `org:resource` (explicitly excluding `NaN`, `None`, empty/whitespace, and `"UNKNOWN"`).
-- **Exercise 11.22 (`F06`)**: Trace-level `eventually follows` ordering (`i < j`, non-adjacent allowed) where `O_Cancelled` precedes `O_Accepted`, with explicit denominator percentage and evidence event pairs.
-- **Case Explorer & CSV Export (`F07`)**: O(1) trace lookup using precomputed contiguous row slices, visual highlighting of evidence events, per-exercise Audit Metadata panels, Reset/Re-run without reloading the file, About environment dialog, and UTF-8 with BOM (`utf-8-sig`) CSV exports for Microsoft Excel on Windows.
+General-purpose desktop Process Mining application built with Python, PM4Py, pandas, and PySide6. Extends the Stage 1 BPIC17 Event Log Analyzer (`src/bpic17_analyzer/`) into a Disco-inspired **Process Mining Studio** supporting dynamic case filtering, Alpha & Inductive Miner process discovery, interactive Petri net visualization with a live Token-Game Simulator, and model correctness/quality evaluation (FBPM Exercise 11.10 on the Sepsis Cases Event Log) while preserving 100% of Stage 1 BPIC17 capabilities.
 
 ---
 
-## Architecture
+## Key Capabilities
 
-The codebase strictly follows a 3-layer separation under `src/bpic17_analyzer/`:
+### General Workspace (Any `.xes` / `.xes.gz` Event Log)
+- **XES Import & Schema Validation (`F01`, `F08`)**: Native Windows file dialog for `.xes` and `.xes.gz` via `pm4py.read_xes`, mandatory column checks (`case:concept:name`, `concept:name`, `time:timestamp`), optional column detection (`lifecycle:transition`, `org:resource`), UTC timestamp normalization, and deterministic canonical sorting (`["case:concept:name", "time:timestamp", "_original_order"]` with `kind="mergesort"`).
+- **Event Log Overview (`F02`)**: Total unique cases, total events, UTC time span, mean & median cycle time (days), activity frequencies, and a searchable/sortable virtualized table of all cases.
+- **Filter Studio (`FR-13`, Disco-style)**: Dynamic case-level filter pipeline with 6 rule types populated strictly from the active event log (`Activity/Resource Contains`, `Activity/Resource Exclude`, `Endpoints Start/End`, `Follower Eventually/Directly`, `Rework & Optional Same-Resource`, `Case Duration Range`). Produces an `Active Working Log` without cutting events or distorting trace cycle times, with a Top Bar status badge (`Full Log` vs `Filtered: X / Y cases`) and one-click `Reset Filter`.
+- **Case Explorer (`F07`)**: O(1) trace slice lookup with chronological event table and visual evidence highlighting.
+- **Process Discovery & Interactive Petri Net (`F09`, `F10`, Option B)**:
+  - Official PM4Py **Alpha Miner (Default)** (`pm4py.discover_petri_net_alpha`) and **Inductive Miner (`noise_threshold=0.0`)** (`pm4py.discover_petri_net_inductive`), evaluated one model at a time on the exact same `Active Working Log` with exclusive `discovery_time_seconds` measurement.
+  - Native `QGraphicsScene` / `QGraphicsView` canvas laid out with Graphviz (`dot -Tjson`, with deterministic BFS fallback + warning if `dot` is unavailable): Place, Labeled Transition, Silent Transition (`tau`), directional Arcs updating live when nodes are dragged, initial marking indicator, double-ring final marking indicator, zoom/pan/fit/reset layout, Node Inspector, and **PNG** (2x high-res) + **SVG** export.
+  - **Live Token-Game Simulator**: Powered by PM4Py `ClassicSemantics` on a defensive copy of `initial_marking` (never mutating `net`/`im`/`fm`), highlighting enabled transitions in green, click-to-fire, `Step`, `Auto-Play / Pause`, `Reset Marking`, firing history, and `Final Marking Reached` / `Deadlock` detection.
+- **Soundness & 4 Quality Dimensions (`F11`, `F12`)**:
+  - `pm4py.check_soundness(net, im, fm)` with defensive tuple unpacking (`(is_sound, diagnostics)`) and bounded subprocess timeout (default `30s`) so complex nets never freeze the UI.
+  - Isolated evaluation of `pm4py.fitness_token_based_replay` (`log_fitness`), `pm4py.precision_token_based_replay`, `pm4py.generalization_tbr`, and `pm4py.simplicity_petri_net`. Failures or non-finite values are reported honestly as `N/A` with the technical reason—never replaced by `0` and never showing stale results from a previous model.
+  - Export full experiment metadata, soundness, and 4 metrics to UTF-8 BOM CSV (`utf-8-sig`).
 
-1. **`core/` (Pure Python / PM4Py / pandas — zero `PySide6` imports)**:
-   - `constants.py`, `models.py`, `loader.py`, `durations.py`, `overview.py`, `explorer.py`, `exporter.py`, and `analyzers/` (`ex11_7.py`, `ex11_15.py`, `ex11_18.py`, `ex11_22.py`).
-2. **`services/` (Concurrency & Application State)**:
-   - `worker.py` (`QRunnable` + `WorkerSignals`) and `controller.py` (`AppStateController` on `QThreadPool`) ensuring all XES parsing, analysis, and CSV export tasks remain non-blocking.
-3. **`ui/` (PySide6 Presentation Layer)**:
-   - `theme.py`, `models/dataframe_model.py` (`QAbstractTableModel` + `QSortFilterProxyModel`), `widgets/` (`kpi_card.py`, `audit_panel.py`, `empty_state.py`), `views/` (`overview_view.py`, `ex11_7_view.py`, `ex11_15_view.py`, `ex11_18_view.py`, `ex11_22_view.py`, `case_explorer_view.py`), and `main_window.py`.
+### FBPM Chapter 11 Presets (Stage 1 BPIC17 — Preserved Without Regression)
+- **Exercise 11.7 (A-E)** (`F03`), **Exercise 11.15** (`F04`), **Exercise 11.18** (`F05`), **Exercise 11.22** (`F06`), Case Explorer evidence links, and summary/case CSV exports (`F07`).
 
 ---
 
-## Windows Installation & Setup
+## Architecture (3-Layer Strict Separation)
+
+Package root remains `src/bpic17_analyzer/` for full Stage 1 compatibility:
+
+1. **`core/` (Pure Python / PM4Py / pandas — ZERO `PySide6` imports)**:
+   - Stage 1: `constants.py`, `models.py`, `loader.py`, `durations.py`, `overview.py`, `explorer.py`, `exporter.py`, `analyzers/` (`ex11_7.py`, `ex11_15.py`, `ex11_18.py`, `ex11_22.py`).
+   - Stage 2: `filters.py`, `discovery.py`, `evaluation.py`, `petri_layout.py`, `simulator.py`.
+2. **`services/` (Non-Blocking Concurrency & Anti-Stale State)**:
+   - `worker.py` (`QRunnable` + `WorkerSignals`) and `controller.py` (`AppStateController` separating `raw_log_context` vs `active_log_context` and clearing stale downstream state automatically).
+3. **`ui/` (PySide6 Enterprise UI — ZERO Emojis)**:
+   - `theme.py`, `models/dataframe_model.py`, `widgets/` (`kpi_card.py`, `audit_panel.py`, `empty_state.py`, `petri_canvas.py`), `views/` (`overview_view.py`, `filter_studio_view.py`, `discovery_view.py`, `case_explorer_view.py`, `ex11_7_view.py`, `ex11_15_view.py`, `ex11_18_view.py`, `ex11_22_view.py`), and `main_window.py`.
+
+---
+
+## Windows Installation & Prerequisites
 
 ### Prerequisites
 - Windows 10/11 (64-bit)
-- Python **3.11** or **3.12**
+- Python **3.11** or **3.12** (recommended: `3.12.5`)
+- **Graphviz** system binary (`dot.exe`) for optimal Petri net layout:
+  - Download/install Graphviz for Windows (e.g., `C:\Program Files\Graphviz\bin\dot.exe`) and add `C:\Program Files\Graphviz\bin` to the Windows `PATH`.
+  - Verify in PowerShell: `dot -V`
+  - If `dot` is not installed, the app automatically falls back to a layered BFS layout and displays a warning banner.
 
-### Virtual Environment Setup
-
+### Virtual Environment Setup (PowerShell)
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -49,78 +57,71 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-If `bpic17_analyzer` is not installed as an editable package, set `PYTHONPATH=src` before running module commands (or run with `.venv\Scripts\python.exe src\bpic17_analyzer\main.py`).
-
 ---
 
-## Running the Application
+## Launching the Application
 
 ```powershell
-# Activate virtual environment
-.\.venv\Scripts\Activate.ps1
+# Using virtual environment directly
+.\.venv\Scripts\python.exe src\bpic17_analyzer\main.py
 
-# Launch the desktop GUI
-python src\bpic17_analyzer\main.py
-# Or (when src is on PYTHONPATH / .pth):
-python -m bpic17_analyzer.main
+# Or as a module (when src is on PYTHONPATH or .pth)
+.\.venv\Scripts\python.exe -m bpic17_analyzer.main
 ```
 
-### Demo Edge-Case Dataset
-A ready-to-import synthetic XES file covering repeated activities, non-complete lifecycles, excluded `UNKNOWN` resources, multi-resource rework in one case, non-adjacent eventually-follows pairs, and identical-timestamp ties is included at:
-
-- `sample_data/synthetic_edge_cases.xes`
+### Datasets Supported
+- **Sepsis Cases - Event Log** (Stage 2 / Exercise 11.10): 4TU.ResearchData (`https://data.4tu.nl/articles/dataset/Sepsis_Cases_-_Event_Log/12707639`, alias `http://tinyurl.com/SepsisLog`). Place locally (excluded from git by `.gitignore`) and open via **Import XES**.
+- **BPI Challenge 2017** (Stage 1 / FBPM Ch. 11): 4TU.ResearchData (`doi:10.4121/uuid:5f3067df-f10b-45da-b98b-86ae4c7a310b`). Excluded from git by `.gitignore`.
+- **Synthetic Edge-Case Sample**: Tracked at `sample_data/synthetic_edge_cases.xes` for quick live demonstration.
 
 ---
 
 ## Running Tests (`pytest`)
 
-### Unit & Headless UI Tests (Fast Suite)
+### 1. Fast Unit & Headless UI Suite (Default)
 ```powershell
 .\.venv\Scripts\python.exe -m pytest
 ```
-The integration tests in `tests/test_bpic17_integration.py` automatically skip unless `BPIC17_XES_PATH` is set.
+Integration tests (`test_bpic17_integration.py` and `test_sepsis_integration.py`) skip automatically unless their dataset environment variables are set.
 
-### Full BPIC17 Integration Validation
-Download the BPI Challenge 2017 dataset separately (not tracked in git; excluded by `.gitignore`) and run:
+### 2. Sepsis Cases Integration Validation (Exercise 11.10)
+```powershell
+$env:SEPSIS_XES_PATH = "E:\Semester 5\Datmin\Sepsis Cases - Event Log.xes.gz"
+.\.venv\Scripts\python.exe -m pytest tests/test_sepsis_integration.py -s
+```
 
+### 3. BPIC17 Integration Regression Suite (Stage 1)
 ```powershell
 $env:BPIC17_XES_PATH = "E:\Semester 5\Datmin\BPI Challenge 2017.xes.gz"
 .\.venv\Scripts\python.exe -m pytest tests/test_bpic17_integration.py -s
 ```
 
-### Preflight Schema Inspection Script
+### Preflight Inspection Scripts
 ```powershell
+.\.venv\Scripts\python.exe scripts\inspect_sepsis_and_pm4py.py "E:\Semester 5\Datmin\Sepsis Cases - Event Log.xes.gz"
 .\.venv\Scripts\python.exe scripts\inspect_xes.py "E:\Semester 5\Datmin\BPI Challenge 2017.xes.gz"
 ```
 
 ---
 
-## Filter Methodology & Semantic Rules
+## Exercise 11.10 Experiment Configuration & Observed Sepsis Results
 
-1. **Canonical Deterministic Ordering**:
-   Each imported event receives `_original_order = 0..N-1` before sorting via `mergesort` on `["case:concept:name", "time:timestamp", "_original_order"]`. Timestamps are normalized to UTC (`utc=True, format="mixed"`) to avoid Daylight Saving Time (`+01:00` / `+02:00`) cycle-time distortion.
-2. **Pre-Filter Cycle Time Preservation**:
-   `case_summary_df` is computed once from the complete canonical trace before any exercise filter runs. Case-level filtering (`contains`, `endpoint`, `eventually follows`) never trims events or distorts case cycle time.
-3. **Activity Label Matching**:
-   Target activity labels are matched using trimmed, case-insensitive exact matching (`val.strip().lower() == target.strip().lower()`). In BPIC17, the actual activity label is `'W_Assess potential fraud'` (lowercase `potential fraud`), and `'W_Shortened completion '` includes a trailing space in the raw XES.
-4. **Complete-Only & Resource Hygiene (11.15 & 11.18)**:
-   Only events with `lifecycle:transition == "complete"` are counted. Exercise 11.18 excludes `NaN`, `None`, empty/whitespace, and `"UNKNOWN"` (case-insensitive) resources, and reports unique qualifying cases.
-5. **Trace-Level Eventually Follows (11.22)**:
-   Evaluated on canonical trace positions `i < j` (non-adjacent allowed), cross-checked against `pm4py.filter_eventually_follows_relation`, and reported with the full active case count as denominator.
+Both discovery algorithms run on the exact same canonical **Sepsis Cases** log (`1,050` cases, `15,214` events, `16` unique activities, `PM4Py 2.7.23.13`):
 
----
-
-## Dataset Source & Reference Notes
-
-- **Dataset**: BPI Challenge 2017 (`BPI Challenge 2017.xes.gz`)
-- **Repository**: 4TU.ResearchData — `doi:10.4121/uuid:5f3067df-f10b-45da-b98b-86ae4c7a310b`
-- **Large Dataset Exclusion**: The `.xes.gz` dataset is excluded from version control via `.gitignore` and must be provided locally at runtime.
-- **Known Observation on Reference Precision (`11.7 E`)**:
-  On the BPIC17 dataset, both the canonical endpoint filter and `pm4py.filter_end_activities` identify `4,436` cases ending in `O_Cancelled`. The exact mathematical mean cycle time across those `4,436` full unfiltered traces is `23.5104` days, whereas the Disco-based reference PDF (`BPIC-2017.pdf`) displays `"23 days"` (truncated integer-day formatting, similar to `16.8775` displayed as `16.8` in `11.7 D`). Exact computed values are preserved without manipulation.
+| Dimension | Alpha Miner (Default) | Inductive Miner (`noise_threshold=0.0`) |
+| :--- | :--- | :--- |
+| Exclusive Discovery Time | `0.0417 s` | `0.6425 s` |
+| Structure (`P / T (tau) / A`) | `6 / 16 (0) / 34` | `39 / 50 (34) / 116` |
+| Soundness (`check_soundness`) | `Not Sound` (not a workflow net) | `N/A` (WOFLAN exceeded 30s timeout) |
+| Fitness (`log_fitness`, TBR) | `0.2659` (`0.00%` fitting traces) | `1.0000` (`100.00%` fitting traces) |
+| Precision (TBR) | `0.4426` | `0.2576` |
+| Generalization (TBR) | `0.9132` | `0.9025` |
+| Simplicity (Petri Net) | `0.4783` | `0.6224` |
 
 ---
 
 ## Known Limitations
 
-- Process discovery algorithms (Alpha, Heuristics, Inductive Miner, Petri nets) and optional Section 12 features (fast/slow case split, distribution charts, DFG visualization, PDF export) are intentionally out of scope.
-- Parsing the full compressed BPIC17 log (`1,202,267` events across `31,509` traces) via `pm4py.read_xes` without optional `r4pm` takes approximately 90-110 seconds in the background worker; progress remains non-blocking on the UI thread.
+- **WOFLAN Soundness Complexity on Large Concurrent Nets**: On the full Sepsis Inductive Miner Petri net (`39` places, `34` silent `tau` transitions, `116` arcs), PM4Py's `check_soundness` (WOFLAN using `scipy` without `pulp`) exceeds 30 seconds due to state-space/invariant complexity. The application bounds `check_soundness` in an isolated subprocess (default `30s`) and reports `N/A` with the exact timeout message rather than hanging or fabricating a score.
+- **TBR Precision Runtime**: Computing `pm4py.precision_token_based_replay` on the full Sepsis Inductive Miner model evaluates `5,886` prefix states and takes ~32-35 seconds on a background thread.
+- **BPIC17 `11.7 E` Rounding Note**: Exact mean cycle time across the `4,436` full unfiltered BPIC17 cases ending in `O_Cancelled` is `23.5104` days (compared with truncated integer `"23 days"` in the Disco-based reference PDF); exact computed values are preserved without manipulation.

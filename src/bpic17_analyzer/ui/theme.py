@@ -1,6 +1,8 @@
-"""Centralized enterprise design tokens, typography, and QSS stylesheet (zero emoji)."""
+"""Centralized enterprise design tokens, light palette, typography, and QSS stylesheet (zero emoji)."""
 
 from __future__ import annotations
+
+from PySide6.QtGui import QColor, QPalette
 
 # Color palette tokens (docs/UI_DESIGN_SPEC.md Section 2.1)
 BG_CANVAS = "#F6F8FA"
@@ -38,20 +40,63 @@ FONT_MONO_FAMILY = "Cascadia Mono"
 # Geometry
 MIN_WINDOW_WIDTH = 1200
 MIN_WINDOW_HEIGHT = 760
-SIDEBAR_WIDTH = 230
-TOPBAR_HEIGHT = 56
-STATUSBAR_HEIGHT = 28
+SIDEBAR_WIDTH = 240
+TOPBAR_HEIGHT = 54
+STATUSBAR_HEIGHT = 26
 TABLE_ROW_HEIGHT = 32
+
+
+def build_light_palette() -> QPalette:
+    """Return an explicit high-contrast light QPalette immune to OS Dark Mode overrides."""
+    pal = QPalette()
+    pal.setColor(QPalette.ColorRole.Window, QColor(BG_CANVAS))
+    pal.setColor(QPalette.ColorRole.WindowText, QColor(TEXT_PRIMARY))
+    pal.setColor(QPalette.ColorRole.Base, QColor(BG_SURFACE))
+    pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#F8FAFC"))
+    pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(BG_SURFACE))
+    pal.setColor(QPalette.ColorRole.ToolTipText, QColor(TEXT_PRIMARY))
+    pal.setColor(QPalette.ColorRole.Text, QColor(TEXT_PRIMARY))
+    pal.setColor(QPalette.ColorRole.Button, QColor(BG_SURFACE))
+    pal.setColor(QPalette.ColorRole.ButtonText, QColor(TEXT_PRIMARY))
+    pal.setColor(QPalette.ColorRole.BrightText, QColor("#FFFFFF"))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor("#DBEAFE"))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(TEXT_PRIMARY))
+    pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#94A3B8"))
+    pal.setColor(QPalette.ColorRole.Mid, QColor(BORDER_SUBTLE))
+    pal.setColor(QPalette.ColorRole.Dark, QColor("#CBD5E1"))
+    return pal
 
 
 def build_app_stylesheet() -> str:
     """Return the centralized QSS stylesheet for the entire desktop application."""
     return f"""
-    QMainWindow, QDialog {{
+    QMainWindow, QDialog, QMessageBox {{
         background-color: {BG_CANVAS};
         color: {TEXT_PRIMARY};
         font-family: "{FONT_UI_FAMILY}", "Inter", sans-serif;
         font-size: 10pt;
+    }}
+
+    QLabel {{
+        color: {TEXT_PRIMARY};
+        background-color: transparent;
+    }}
+
+    QCheckBox {{
+        color: {TEXT_PRIMARY};
+        spacing: 6px;
+        background-color: transparent;
+    }}
+
+    QScrollArea {{
+        background-color: transparent;
+        border: none;
+    }}
+
+    QSplitter::handle {{
+        background-color: {BORDER_SUBTLE};
+        width: 2px;
+        height: 2px;
     }}
 
     QWidget#Sidebar {{
@@ -61,9 +106,9 @@ def build_app_stylesheet() -> str:
 
     QLabel#SidebarTitle {{
         color: #FFFFFF;
-        font-size: 12pt;
+        font-size: 10.5pt;
         font-weight: 700;
-        letter-spacing: 0.5px;
+        letter-spacing: 0.3px;
     }}
 
     QLabel#SidebarSubtitle {{
@@ -124,42 +169,48 @@ def build_app_stylesheet() -> str:
 
     QLabel#PageTitle {{
         color: {TEXT_PRIMARY};
-        font-size: 18pt;
+        font-size: 15.5pt;
         font-weight: 700;
     }}
 
     QLabel#PageSubtitle {{
         color: {TEXT_SECONDARY};
-        font-size: 10pt;
+        font-size: 9.5pt;
     }}
 
     QLabel#SectionTitle {{
         color: {TEXT_PRIMARY};
-        font-size: 12pt;
+        font-size: 10.5pt;
         font-weight: 600;
     }}
 
-    QFrame#Card, QFrame#KpiCard, QFrame#AuditPanel, QFrame#EmptyStateCard {{
+    QFrame#Card, QFrame#KpiCard, QFrame#EmptyStateCard {{
         background-color: {BG_SURFACE};
         border: 1px solid {BORDER_SUBTLE};
         border-radius: 8px;
     }}
 
+    QFrame#AuditPanel {{
+        background-color: #F8FAFC;
+        border: 1px solid {BORDER_SUBTLE};
+        border-radius: 6px;
+    }}
+
     QLabel#KpiTitle {{
         color: {TEXT_SECONDARY};
-        font-size: 9.5pt;
+        font-size: 9pt;
         font-weight: 600;
     }}
 
     QLabel#KpiValue {{
         color: {TEXT_PRIMARY};
-        font-size: 20pt;
+        font-size: 17pt;
         font-weight: 700;
     }}
 
     QLabel#KpiSubtext {{
         color: {TEXT_MUTED};
-        font-size: 9pt;
+        font-size: 8.5pt;
     }}
 
     QLabel#TagPill {{
@@ -199,6 +250,12 @@ def build_app_stylesheet() -> str:
         border-color: #CBD5E1;
     }}
 
+    QPushButton:checked {{
+        background-color: {BADGE_INFO_BG};
+        color: {BADGE_INFO_FG};
+        border-color: {ACCENT_PRIMARY};
+    }}
+
     QPushButton:disabled {{
         color: {TEXT_MUTED};
         background-color: #F8FAFC;
@@ -236,7 +293,7 @@ def build_app_stylesheet() -> str:
         border-color: {ACCENT_PRIMARY};
     }}
 
-    QLineEdit, QComboBox {{
+    QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
         background-color: {BG_SURFACE};
         color: {TEXT_PRIMARY};
         border: 1px solid {BORDER_SUBTLE};
@@ -245,8 +302,89 @@ def build_app_stylesheet() -> str:
         font-size: 9.5pt;
     }}
 
-    QLineEdit:focus, QComboBox:focus {{
+    QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
         border-color: {ACCENT_PRIMARY};
+    }}
+
+    QComboBox QAbstractItemView {{
+        background-color: {BG_SURFACE};
+        color: {TEXT_PRIMARY};
+        border: 1px solid #CBD5E1;
+        selection-background-color: #DBEAFE;
+        selection-color: {TEXT_PRIMARY};
+        outline: 0px;
+        padding: 2px;
+    }}
+
+    QComboBox QAbstractItemView::item {{
+        background-color: {BG_SURFACE};
+        color: {TEXT_PRIMARY};
+        padding: 6px 10px;
+        min-height: 22px;
+    }}
+
+    QComboBox QAbstractItemView::item:hover,
+    QComboBox QAbstractItemView::item:selected {{
+        background-color: #DBEAFE;
+        color: {TEXT_PRIMARY};
+    }}
+
+    QListWidget {{
+        background-color: {BG_SURFACE};
+        color: {TEXT_PRIMARY};
+        border: 1px solid {BORDER_SUBTLE};
+        border-radius: 6px;
+        padding: 4px;
+        outline: 0px;
+        font-size: 9.5pt;
+    }}
+
+    QListWidget::item {{
+        background-color: {BG_SURFACE};
+        color: {TEXT_PRIMARY};
+        padding: 6px 8px;
+        border-radius: 4px;
+    }}
+
+    QListWidget::item:hover {{
+        background-color: #F1F5F9;
+        color: {TEXT_PRIMARY};
+    }}
+
+    QListWidget::item:selected {{
+        background-color: #DBEAFE;
+        color: {TEXT_PRIMARY};
+    }}
+
+    QPlainTextEdit, QTextEdit {{
+        background-color: {BG_SURFACE};
+        color: {TEXT_PRIMARY};
+        border: 1px solid {BORDER_SUBTLE};
+        border-radius: 6px;
+        padding: 6px 8px;
+        font-size: 9.5pt;
+    }}
+
+    QMenu {{
+        background-color: {BG_SURFACE};
+        color: {TEXT_PRIMARY};
+        border: 1px solid #CBD5E1;
+        padding: 4px;
+    }}
+
+    QMenu::item {{
+        padding: 6px 16px;
+        border-radius: 4px;
+        color: {TEXT_PRIMARY};
+    }}
+
+    QMenu::item:selected {{
+        background-color: #DBEAFE;
+        color: {TEXT_PRIMARY};
+    }}
+
+    QMenu::item:disabled {{
+        color: {TEXT_MUTED};
     }}
 
     QTableView {{
@@ -259,6 +397,12 @@ def build_app_stylesheet() -> str:
         selection-background-color: #DBEAFE;
         selection-color: {TEXT_PRIMARY};
         font-size: 9.5pt;
+        outline: 0px;
+    }}
+
+    QTableView::item:selected {{
+        background-color: #DBEAFE;
+        color: {TEXT_PRIMARY};
     }}
 
     QHeaderView::section {{

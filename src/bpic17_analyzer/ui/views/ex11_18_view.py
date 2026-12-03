@@ -34,23 +34,13 @@ class Exercise1118View(QWidget):
         super().__init__(parent)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(12)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(10)
 
         top_row = QHBoxLayout()
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        title = QLabel("Exercise 11.18 - Same-Resource Repeated Fraud Assessment")
+        title = QLabel("Exercise 11.18 - Same-Resource Rework")
         title.setObjectName("PageTitle")
-        subtitle = QLabel(
-            "Unique cases where 'W_Assess Potential Fraud' has >= 2 complete events "
-            "performed by the same identified org:resource (NaN, empty, and 'UNKNOWN' excluded)."
-        )
-        subtitle.setObjectName("PageSubtitle")
-        subtitle.setWordWrap(True)
-        title_box.addWidget(title)
-        title_box.addWidget(subtitle)
-        top_row.addLayout(title_box, 1)
+        top_row.addWidget(title, 1)
 
         self._export_btn = QPushButton("Export Cases CSV")
         self._export_btn.setEnabled(False)
@@ -79,9 +69,9 @@ class Exercise1118View(QWidget):
 
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(12)
-        self._kpi_cases = KpiCard("Matched Unique Cases", "-", tag="UNIQUE CASES")
-        self._kpi_pairs = KpiCard("Qualifying (Case, Resource) Pairs", "-", tag="PAIRS")
-        self._kpi_excluded = KpiCard("Excluded Missing-Resource Events", "-", tag="DATA HYGIENE")
+        self._kpi_cases = KpiCard("Matched Unique Cases", "-")
+        self._kpi_pairs = KpiCard("Qualifying Pairs", "-")
+        self._kpi_excluded = KpiCard("Excluded Events", "-")
         for card in (self._kpi_cases, self._kpi_pairs, self._kpi_excluded):
             kpi_row.addWidget(card, 1)
         layout.addLayout(kpi_row)
