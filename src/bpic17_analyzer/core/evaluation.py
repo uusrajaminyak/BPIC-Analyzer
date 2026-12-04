@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 import pm4py
 
+from bpic17_analyzer.core.constants import ACTIVITY_COL, CASE_ID_COL, TIMESTAMP_COL
 from bpic17_analyzer.core.discovery import DiscoveryResult
 from bpic17_analyzer.core.models import LogContext
 
@@ -77,6 +78,71 @@ def _soundness_worker_entry(net: Any, im: Any, fm: Any, result_queue: Any) -> No
         result_queue.put(("err", f"{type(exc).__name__}: {exc}"))
 
 
+def _metrics_worker_entry(
+    slim_events_df: Any,
+    net: Any,
+    im: Any,
+    fm: Any,
+    result_queue: Any,
+) -> None:
+    """Subprocess entry point for GIL-free F12 quality metrics evaluation."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            fitness = _evaluate_fitness(slim_events_df, net, im, fm)
+            precision = _evaluate_precision(slim_events_df, net, im, fm)
+            generalization = _evaluate_generalization(slim_events_df, net, im, fm)
+            simplicity = _evaluate_simplicity(net, im, fm)
+        result_queue.put(("ok", fitness, precision, generalization, simplicity))
+    except Exception as exc:
+        result_queue.put(("err", f"{type(exc).__name__}: {exc}"))
+
+
+def _evaluate_quality_metrics_subprocess(
+    events_df: Any,
+    net: Any,
+    im: Any,
+    fm: Any,
+) -> tuple[MetricValue, MetricValue, MetricValue, MetricValue]:
+    """Run all 4 quality metrics in an isolated OS process so PySide6 GUI never suffers GIL lag."""
+    slim_cols = [c for c in (CASE_ID_COL, ACTIVITY_COL, TIMESTAMP_COL) if c in events_df.columns]
+    slim_df = events_df[slim_cols].copy() if slim_cols else events_df
+
+    ctx = multiprocessing.get_context("spawn")
+    queue = ctx.Queue()
+    proc = ctx.Process(
+        target=_metrics_worker_entry,
+        args=(slim_df, net, im, fm, queue),
+        daemon=True,
+    )
+    proc.start()
+    proc.join()
+
+    if not queue.empty():
+        payload = queue.get_nowait()
+        if payload[0] == "ok":
+            return payload[1], payload[2], payload[3], payload[4]
+        err_msg = str(payload[1])
+    else:
+        err_msg = "Quality metrics worker process exited without returning a result."
+
+    def _na(name: str, detail: str) -> MetricValue:
+        return MetricValue(
+            name=name,
+            value=None,
+            status="N/A",
+            detail=detail,
+            error_message=err_msg,
+        )
+
+    return (
+        _na("Fitness (Token-Based Replay)", "Replay fidelity (log_fitness)"),
+        _na("Precision (Token-Based Replay)", "Avoids unobserved behavior"),
+        _na("Generalization (TBR)", "Reliability on unseen traces"),
+        _na("Simplicity (Petri Net)", "Inverse arc-degree compactness"),
+    )
+
+
 def evaluate_soundness(
     net: Any,
     initial_marking: Any,
@@ -108,12 +174,14 @@ def evaluate_model(
     discovery: DiscoveryResult,
     *,
     soundness_timeout_seconds: float | None = None,
+    use_subprocess_for_metrics: bool = False,
 ) -> EvaluationResult:
     """Evaluate soundness (F11) and all 4 quality dimensions (F12) in isolated try/except blocks.
 
     When ``soundness_timeout_seconds`` is positive, the isolated WOFLAN subprocess runs
-    concurrently with the 4 quality dimensions so soundness checking overlaps with replay
-    metrics without changing any PM4Py function, parameter, or result.
+    concurrently with the 4 quality dimensions. When ``use_subprocess_for_metrics`` is True,
+    the 4 quality dimensions also execute in an isolated OS process so the desktop GUI thread
+    never experiences Python GIL lag while evaluating large Petri nets.
     """
     t0 = time.perf_counter()
     events_df = log_ctx.events_df
@@ -142,10 +210,15 @@ def evaluate_model(
     else:
         soundness = evaluate_soundness(net, im, fm, timeout_seconds=None)
 
-    fitness = _evaluate_fitness(events_df, net, im, fm)
-    precision = _evaluate_precision(events_df, net, im, fm)
-    generalization = _evaluate_generalization(events_df, net, im, fm)
-    simplicity = _evaluate_simplicity(net, im, fm)
+    if use_subprocess_for_metrics:
+        fitness, precision, generalization, simplicity = _evaluate_quality_metrics_subprocess(
+            events_df, net, im, fm
+        )
+    else:
+        fitness = _evaluate_fitness(events_df, net, im, fm)
+        precision = _evaluate_precision(events_df, net, im, fm)
+        generalization = _evaluate_generalization(events_df, net, im, fm)
+        simplicity = _evaluate_simplicity(net, im, fm)
 
     if soundness_thread is not None:
         soundness_thread.join()
