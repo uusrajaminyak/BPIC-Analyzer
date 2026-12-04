@@ -7,6 +7,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -19,6 +21,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from bpic17_analyzer.core.constants import (
+    ACTIVITY_COL,
+    CASE_ID_COL,
+    LIFECYCLE_COL,
+    RESOURCE_COL,
+    TIMESTAMP_COL,
+)
 from bpic17_analyzer.core.models import LogContext, OverviewResult
 from bpic17_analyzer.ui.models.dataframe_model import CaseFilterProxyModel, DataFrameTableModel
 from bpic17_analyzer.ui.theme import badge_stylesheet
@@ -57,6 +66,9 @@ class OverviewView(QWidget):
         self._res_badge = QLabel("Resource: -")
         self._res_badge.setStyleSheet(badge_stylesheet("info"))
         self._view_attrs_btn = QPushButton("Attributes")
+        self._view_attrs_btn.setToolTip(
+            "View mapped Case ID / Activity / Timestamp columns and all detected XES attributes"
+        )
         self._view_attrs_btn.setEnabled(False)
         self._view_attrs_btn.clicked.connect(self._show_attributes_dialog)
 
@@ -235,12 +247,49 @@ class OverviewView(QWidget):
 
     def _show_attributes_dialog(self) -> None:
         dlg = QDialog(self)
-        dlg.setWindowTitle("Detected XES Attributes")
-        dlg.setMinimumSize(400, 360)
+        dlg.setWindowTitle("Key Attribute Mapping & Detected XES Columns")
+        dlg.setMinimumSize(480, 440)
         v = QVBoxLayout(dlg)
         v.setContentsMargins(16, 16, 16, 16)
         v.setSpacing(10)
-        lbl = QLabel(f"Columns detected ({len(self._available_columns)})")
+
+        map_title = QLabel("Key Attribute Mapping")
+        map_title.setObjectName("SectionTitle")
+        v.addWidget(map_title)
+
+        map_card = QFrame()
+        map_card.setObjectName("Card")
+        form = QFormLayout(map_card)
+        form.setContentsMargins(12, 10, 12, 10)
+        form.setSpacing(6)
+
+        has_lc = self._log_ctx.validation.has_lifecycle if self._log_ctx is not None else False
+        has_res = self._log_ctx.validation.has_resource if self._log_ctx is not None else False
+        res_text = (
+            f"{RESOURCE_COL} (Detected)"
+            if has_res
+            else f"{RESOURCE_COL} (Not present - optional)"
+        )
+        lc_text = (
+            f"{LIFECYCLE_COL} (Detected)"
+            if has_lc
+            else f"{LIFECYCLE_COL} (Not present - optional)"
+        )
+
+        mapping_rows = [
+            ("Case ID:", f"{CASE_ID_COL} (Required - Mapped)"),
+            ("Activity:", f"{ACTIVITY_COL} (Required - Mapped)"),
+            ("Timestamp:", f"{TIMESTAMP_COL} (Required - UTC Normalized)"),
+            ("Lifecycle:", lc_text),
+            ("Resource:", res_text),
+        ]
+        for label_text, val_text in mapping_rows:
+            val_lbl = QLabel(val_text)
+            val_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            form.addRow(QLabel(label_text), val_lbl)
+        v.addWidget(map_card)
+
+        lbl = QLabel(f"All Detected Columns ({len(self._available_columns)})")
         lbl.setObjectName("SectionTitle")
         v.addWidget(lbl)
         lst = QListWidget()

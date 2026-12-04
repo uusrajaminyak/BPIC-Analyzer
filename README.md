@@ -8,13 +8,13 @@ General-purpose desktop Process Mining application built with Python, PM4Py, pan
 
 ### General Workspace (Any `.xes` / `.xes.gz` Event Log)
 - **XES Import & Schema Validation (`F01`, `F08`)**: Native Windows file dialog for `.xes` and `.xes.gz` via `pm4py.read_xes`, mandatory column checks (`case:concept:name`, `concept:name`, `time:timestamp`), optional column detection (`lifecycle:transition`, `org:resource`), UTC timestamp normalization, and deterministic canonical sorting (`["case:concept:name", "time:timestamp", "_original_order"]` with `kind="mergesort"`).
-- **Event Log Overview (`F02`)**: Total unique cases, total events, UTC time span, mean & median cycle time (days), activity frequencies, and a searchable/sortable virtualized table of all cases.
+- **Event Log Overview (`F02`)**: Total unique cases, total events, UTC time span, mean & median cycle time (days), activity frequencies, searchable/sortable table of all cases, and an **Attributes** dialog showing explicit **Key Attribute Mapping** (`case:concept:name`, `concept:name`, `time:timestamp`, `lifecycle:transition`, `org:resource`) plus all detected XES columns.
 - **Filter Studio (`FR-13`, Disco-style)**: Dynamic case-level filter pipeline with 6 rule types populated strictly from the active event log (`Activity/Resource Contains`, `Activity/Resource Exclude`, `Endpoints Start/End`, `Follower Eventually/Directly`, `Rework & Optional Same-Resource`, `Case Duration Range`). Produces an `Active Working Log` without cutting events or distorting trace cycle times, with a Top Bar status badge (`Full Log` vs `Filtered: X / Y cases`) and one-click `Reset Filter`.
-- **Case Explorer (`F07`)**: O(1) trace slice lookup with chronological event table and visual evidence highlighting.
+- **Case Explorer (`F07`)**: O(1) trace slice lookup with dynamic **Filter by Activity** populated from the active log, chronological event table, and automatic preset evidence highlighting when optional Chapter 11 presets are run.
 - **Process Discovery & Interactive Petri Net (`F09`, `F10`, Option B)**:
-  - Official PM4Py **Alpha Miner (Default)** (`pm4py.discover_petri_net_alpha`) and **Inductive Miner (`noise_threshold=0.0`)** (`pm4py.discover_petri_net_inductive`), evaluated one model at a time on the exact same `Active Working Log` with exclusive `discovery_time_seconds` measurement.
-  - Native `QGraphicsScene` / `QGraphicsView` canvas laid out with Graphviz (`dot -Tjson`, with deterministic BFS fallback + warning if `dot` is unavailable): Place, Labeled Transition, Silent Transition (`tau`), directional Arcs updating live when nodes are dragged, initial marking indicator, double-ring final marking indicator, zoom/pan/fit/reset layout, Node Inspector, and **PNG** (2x high-res) + **SVG** export.
-  - **Live Token-Game Simulator**: Powered by PM4Py `ClassicSemantics` on a defensive copy of `initial_marking` (never mutating `net`/`im`/`fm`), highlighting enabled transitions in green, click-to-fire, `Step`, `Auto-Play / Pause`, `Reset Marking`, firing history, and `Final Marking Reached` / `Deadlock` detection.
+  - Official PM4Py **Alpha Miner (Default)** (`pm4py.discover_petri_net_alpha`) and **Inductive Miner (`noise_threshold=0.0`)** (`pm4py.discover_petri_net_inductive`), evaluated one model at a time on the exact same `Active Working Log` with explicit Initial/Final Marking display and exclusive `discovery_time_seconds` measurement.
+  - Native `QGraphicsScene` / `QGraphicsView` canvas laid out with Graphviz (`dot -Tjson`, with deterministic BFS fallback + warning if `dot` is unavailable): Place, Labeled Transition, Silent Transition (`tau`), directional Arcs updating live when nodes are dragged, initial marking indicator, double-ring final marking indicator, legend, readable zoom/pan/fit/reset layout, Node Inspector, and **PNG** (2x high-res) + **SVG** export.
+  - **Live Token-Game Simulator**: Powered by PM4Py `ClassicSemantics` on a defensive copy of `initial_marking` (never mutating `net`/`im`/`fm`), highlighting enabled transitions in green, active tokens in blue, last-fired trail in amber, click-to-fire, `Step`, `Play / Pause` (with 100-step unbounded-net safety cap), `Follow` auto-camera, `Reset`, firing history, and `Final Marking Reached` / `Deadlock` detection.
 - **Soundness & 4 Quality Dimensions (`F11`, `F12`)**:
   - `pm4py.check_soundness(net, im, fm)` with defensive tuple unpacking (`(is_sound, diagnostics)`) and bounded subprocess timeout (default `30s`) so complex nets never freeze the UI.
   - Isolated evaluation of `pm4py.fitness_token_based_replay` (`log_fitness`), `pm4py.precision_token_based_replay`, `pm4py.generalization_tbr`, and `pm4py.simplicity_petri_net`. Failures or non-finite values are reported honestly as `N/A` with the technical reason—never replaced by `0` and never showing stale results from a previous model.
@@ -120,8 +120,14 @@ Both discovery algorithms run on the exact same canonical **Sepsis Cases** log (
 
 ---
 
+## Documentation & Experiment Reports
+- Stage 1 Revision Log & BPIC17 Regression Proof: `docs/REVISION_LOG_TAHAP1.md`
+- Exercise 11.10 Experiment Configuration, Sepsis Results & Interpretation: `docs/EXPERIMENT_REPORT_EX11_10.md`
+
+---
+
 ## Known Limitations
 
-- **WOFLAN Soundness Complexity on Large Concurrent Nets**: On the full Sepsis Inductive Miner Petri net (`39` places, `34` silent `tau` transitions, `116` arcs), PM4Py's `check_soundness` (WOFLAN using `scipy` without `pulp`) exceeds 30 seconds due to state-space/invariant complexity. The application bounds `check_soundness` in an isolated subprocess (default `30s`) and reports `N/A` with the exact timeout message rather than hanging or fabricating a score.
+- **WOFLAN Soundness Complexity on Large Concurrent Nets**: On the full Sepsis Inductive Miner Petri net (`39` places, `34` silent `tau` transitions, `116` arcs), PM4Py's `check_soundness` (WOFLAN) exceeds 30 seconds due to state-space/invariant complexity—verified with both `scipy` and `pulp[cbc]==4.3.1`. The application bounds `check_soundness` in an isolated subprocess (default `30s`) and reports `N/A` with the exact timeout message rather than hanging or fabricating a score.
 - **TBR Precision Runtime**: Computing `pm4py.precision_token_based_replay` on the full Sepsis Inductive Miner model evaluates `5,886` prefix states and takes ~32-35 seconds on a background thread.
 - **BPIC17 `11.7 E` Rounding Note**: Exact mean cycle time across the `4,436` full unfiltered BPIC17 cases ending in `O_Cancelled` is `23.5104` days (compared with truncated integer `"23 days"` in the Disco-based reference PDF); exact computed values are preserved without manipulation.
