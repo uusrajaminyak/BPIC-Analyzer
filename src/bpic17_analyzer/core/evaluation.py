@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import multiprocessing
+import threading
 import time
 import warnings
 from dataclasses import dataclass
@@ -108,24 +109,58 @@ def evaluate_model(
     *,
     soundness_timeout_seconds: float | None = None,
 ) -> EvaluationResult:
-    """Evaluate soundness (F11) and all 4 quality dimensions (F12) in isolated try/except blocks."""
+    """Evaluate soundness (F11) and all 4 quality dimensions (F12) in isolated try/except blocks.
+
+    When ``soundness_timeout_seconds`` is positive, the isolated WOFLAN subprocess runs
+    concurrently with the 4 quality dimensions so soundness checking overlaps with replay
+    metrics without changing any PM4Py function, parameter, or result.
+    """
     t0 = time.perf_counter()
     events_df = log_ctx.events_df
     net = discovery.net
     im = discovery.initial_marking
     fm = discovery.final_marking
 
-    soundness = evaluate_soundness(
-        net,
-        im,
-        fm,
-        timeout_seconds=soundness_timeout_seconds,
-    )
+    soundness_holder: list[SoundnessResult] = []
+    soundness_thread: threading.Thread | None = None
+
+    if soundness_timeout_seconds is not None and soundness_timeout_seconds > 0:
+
+        def _run_soundness_bg() -> None:
+            soundness_holder.append(
+                evaluate_soundness(
+                    net,
+                    im,
+                    fm,
+                    timeout_seconds=soundness_timeout_seconds,
+                )
+            )
+
+        soundness_thread = threading.Thread(target=_run_soundness_bg, daemon=True)
+        soundness_thread.start()
+        soundness: SoundnessResult | None = None
+    else:
+        soundness = evaluate_soundness(net, im, fm, timeout_seconds=None)
+
     fitness = _evaluate_fitness(events_df, net, im, fm)
     precision = _evaluate_precision(events_df, net, im, fm)
     generalization = _evaluate_generalization(events_df, net, im, fm)
     simplicity = _evaluate_simplicity(net, im, fm)
 
+    if soundness_thread is not None:
+        soundness_thread.join()
+        if soundness_holder:
+            soundness = soundness_holder[0]
+        else:
+            err_msg = "Soundness worker thread exited without returning a result."
+            soundness = SoundnessResult(
+                status="N/A",
+                diagnostics_summary=err_msg,
+                raw_diagnostics=None,
+                error_message=err_msg,
+            )
+
+    assert soundness is not None
     elapsed = time.perf_counter() - t0
     return EvaluationResult(
         algorithm_label=discovery.algorithm_label,
