@@ -135,3 +135,34 @@ def test_evaluate_model_nan_metric_reported_as_na(monkeypatch: pytest.MonkeyPatc
     assert ev.generalization.status == "N/A"
     assert ev.generalization.value is None
     assert ev.generalization.error_message is not None
+
+
+def test_evaluate_model_parallel_soundness_overlaps_metrics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Option A: positive soundness_timeout_seconds runs soundness concurrently with quality metrics."""
+    import time
+
+    from bpic17_analyzer.core import evaluation as eval_mod
+    from bpic17_analyzer.core.evaluation import SoundnessResult
+
+    ctx = _clean_sequential_log()
+    disc = discover_alpha(ctx)
+
+    def _slow_soundness(*args, **kwargs):
+        time.sleep(0.25)
+        return SoundnessResult(status="Sound", diagnostics_summary="OK")
+
+    def _slow_precision(*args, **kwargs):
+        time.sleep(0.25)
+        return 0.95
+
+    monkeypatch.setattr(eval_mod, "evaluate_soundness", _slow_soundness)
+    monkeypatch.setattr(pm4py, "precision_token_based_replay", _slow_precision)
+
+    ev = evaluate_model(ctx, disc, soundness_timeout_seconds=10.0)
+    assert ev.soundness.status == "Sound"
+    assert ev.precision.value == pytest.approx(0.95)
+    assert ev.fitness.status == "OK"
+    # Overlap check: two 0.25s tasks running concurrently should finish well under 0.45s
+    assert ev.evaluation_time_seconds < 0.45
