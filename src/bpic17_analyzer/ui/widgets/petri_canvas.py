@@ -540,7 +540,10 @@ class PetriNetCanvasWidget(QWidget):
         self._set_controls_enabled(True)
         self._refresh_simulator_visuals()
         self._apply_readable_initial_view()
-        self._inspector_label.setText("Click a node to inspect; drag nodes to adjust layout.")
+        self._inspector_label.setText(
+            "Legend: Blue dot = Initial/Token, Double ring = Final, Dark box = tau  |  "
+            "Click a node to inspect; drag to adjust layout."
+        )
 
     def clear(self) -> None:
         """Clear canvas, stop simulation, and disable controls (anti-stale policy)."""

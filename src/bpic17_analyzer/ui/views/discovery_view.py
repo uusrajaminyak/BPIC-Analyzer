@@ -18,11 +18,27 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from bpic17_analyzer.core.discovery import DiscoveryAlgorithm, DiscoveryResult
+from bpic17_analyzer.core.discovery import DiscoveryResult
 from bpic17_analyzer.core.evaluation import EvaluationResult, MetricValue
 from bpic17_analyzer.core.petri_layout import PetriGraphLayout
 from bpic17_analyzer.ui.theme import badge_stylesheet
 from bpic17_analyzer.ui.widgets.petri_canvas import PetriNetCanvasWidget
+
+
+def _format_marking(marking: object) -> str:
+    """Format a PM4Py Marking as a readable '{place: tokens}' summary string."""
+    if not marking:
+        return "{empty}"
+    try:
+        items = sorted(
+            ((getattr(place, "name", str(place)), int(cnt)) for place, cnt in marking.items() if int(cnt) > 0),
+            key=lambda kv: kv[0],
+        )
+    except Exception:
+        return str(marking)
+    if not items:
+        return "{empty}"
+    return "{" + ", ".join(f"{name}: {cnt}" for name, cnt in items) + "}"
 
 
 class _QualityMetricCard(QFrame):
@@ -150,6 +166,7 @@ class DiscoveryView(QWidget):
         meta_layout.setContentsMargins(12, 6, 12, 6)
         self._meta_label = QLabel("Select an algorithm and click Run Discovery.")
         self._meta_label.setObjectName("KpiSubtext")
+        self._meta_label.setWordWrap(True)
         self._meta_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         meta_layout.addWidget(self._meta_label, 1)
         layout.addWidget(meta_card)
@@ -189,7 +206,7 @@ class DiscoveryView(QWidget):
         self._sound_diag.setReadOnly(True)
         self._sound_diag.setMaximumHeight(92)
         self._sound_diag.setPlaceholderText(
-            "Click 'Evaluate Model' to run pm4py.check_soundness (WOFLAN) and view diagnostics."
+            "Click 'Evaluate' to run pm4py.check_soundness (WOFLAN) and view diagnostics."
         )
         sc_layout.addWidget(self._sound_diag)
         eval_layout.addWidget(sound_card)
@@ -243,11 +260,15 @@ class DiscoveryView(QWidget):
     ) -> None:
         self._has_model = True
         scope = "Filtered Subset" if discovery.is_filtered_subset else "Full Log"
+        im_str = _format_marking(discovery.initial_marking)
+        fm_str = _format_marking(discovery.final_marking)
         self._meta_label.setText(
             f"{discovery.algorithm_label}  |  {scope} ({discovery.evaluated_case_count:,} cases, "
-            f"{discovery.evaluated_event_count:,} events)  |  {discovery.discovery_time_seconds:.4f}s  |  "
-            f"{discovery.place_count}P / {discovery.transition_count}T ({discovery.silent_transition_count} tau) / "
-            f"{discovery.arc_count}A  |  PM4Py {discovery.pm4py_version}"
+            f"{discovery.evaluated_event_count:,} events)  |  "
+            f"Discovery: {discovery.discovery_time_seconds:.4f}s  |  PM4Py {discovery.pm4py_version}\n"
+            f"Structure: {discovery.place_count}P / {discovery.transition_count}T "
+            f"({discovery.silent_transition_count} tau) / {discovery.arc_count}A  |  "
+            f"Initial Marking: {im_str}  |  Final Marking: {fm_str}"
         )
         self._meta_label.setToolTip(f"Filter Scope: {discovery.filter_description}")
         self._canvas.set_model(
@@ -317,13 +338,6 @@ class DiscoveryView(QWidget):
 
     def export_canvas_svg(self, output_path: Path | str) -> Path:
         return self._canvas.export_svg(output_path)
-
-    def _update_param_badge(self) -> None:
-        alg: DiscoveryAlgorithm = self._alg_combo.currentData()
-        if alg == "alpha":
-            self._param_badge.setText("Baseline: Default parameters")
-        else:
-            self._param_badge.setText("Baseline: noise_threshold=0.0")
 
     def _emit_run_discovery(self) -> None:
         alg = str(self._alg_combo.currentData())

@@ -277,6 +277,9 @@ def test_discovery_view_canvas_simulator_evaluation_and_exports(
     disc = controller.active_discovery
     assert disc is not None
     assert disc.algorithm == "inductive"
+    assert "Discovery:" in window._discovery_view._meta_label.text()
+    assert "Initial Marking:" in window._discovery_view._meta_label.text()
+    assert "Final Marking:" in window._discovery_view._meta_label.text()
     assert window._discovery_view._eval_btn.isEnabled() is True
     assert len(window._discovery_view.canvas._node_items_by_id) == (
         disc.place_count + disc.transition_count
