@@ -166,3 +166,20 @@ def test_evaluate_model_parallel_soundness_overlaps_metrics(
     assert ev.fitness.status == "OK"
     # Overlap check: two 0.25s tasks running concurrently should finish well under 0.45s
     assert ev.evaluation_time_seconds < 0.45
+
+
+def test_evaluate_model_metrics_subprocess_mode_returns_exact_scores() -> None:
+    """Out-of-process quality metrics mode (GIL-free GUI) produces exact valid scores."""
+    ctx = _clean_sequential_log()
+    disc = discover_inductive(ctx, noise_threshold=0.0)
+    ev = evaluate_model(
+        ctx,
+        disc,
+        soundness_timeout_seconds=None,
+        use_subprocess_for_metrics=True,
+    )
+    assert ev.soundness.status == "Sound"
+    assert ev.fitness.status == "OK" and ev.fitness.value == pytest.approx(1.0)
+    assert ev.precision.status == "OK" and ev.precision.value is not None
+    assert ev.generalization.status == "OK" and ev.generalization.value is not None
+    assert ev.simplicity.status == "OK" and ev.simplicity.value is not None

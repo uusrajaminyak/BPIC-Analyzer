@@ -226,12 +226,18 @@ class AppStateController(QObject):
 
         ctx = self._active_log_ctx
         disc = self._active_discovery
+        run_metrics_out_of_proc = (
+            soundness_timeout_seconds is not None and soundness_timeout_seconds > 0
+        )
         return self._launch_task(
             task_id="evaluate_model",
             busy_label=f"Evaluating soundness & quality metrics for {disc.algorithm_label}...",
             fn=evaluate_model,
             args=(ctx, disc),
-            kwargs={"soundness_timeout_seconds": soundness_timeout_seconds},
+            kwargs={
+                "soundness_timeout_seconds": soundness_timeout_seconds,
+                "use_subprocess_for_metrics": run_metrics_out_of_proc,
+            },
             on_success=self._handle_evaluation_success,
             on_error=self._handle_generic_error,
         )
