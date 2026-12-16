@@ -127,3 +127,24 @@ def test_exporter_writes_utf8_bom_summary_and_cases_csv(tmp_path: Path) -> None:
         "duration_days",
         "completed_timestamps_summary",
     ]
+
+
+def test_exporter_writes_valid_xes_sublog_roundtrip(tmp_path: Path) -> None:
+    from bpic17_analyzer.core.constants import INTERNAL_COLUMNS
+    from bpic17_analyzer.core.exporter import export_log_xes
+    from bpic17_analyzer.core.loader import load_xes_log
+
+    ctx = make_log_context(
+        [
+            {"case_id": "C1", "activity": "A_SUBMITTED", "timestamp": "2024-01-01T00:00:00Z"},
+            {"case_id": "C1", "activity": "A_APPROVED", "timestamp": "2024-01-02T00:00:00Z"},
+        ]
+    )
+    out_xes = export_log_xes(ctx, tmp_path / "BPIC2012_A.xes")
+    assert out_xes.exists()
+
+    reloaded = load_xes_log(out_xes)
+    assert len(reloaded.case_summary_df) == 1
+    assert len(reloaded.events_df) == 2
+    for internal_col in INTERNAL_COLUMNS:
+        assert internal_col not in reloaded.validation.available_columns

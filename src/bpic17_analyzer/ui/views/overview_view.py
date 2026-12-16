@@ -147,6 +147,27 @@ class OverviewView(QWidget):
         cases_layout.addWidget(self._cases_table)
 
         self._tabs.addTab(cases_tab, "All Cases")
+
+        variants_tab = QWidget()
+        var_layout = QVBoxLayout(variants_tab)
+        var_layout.setContentsMargins(6, 6, 6, 6)
+        self._variants_model = DataFrameTableModel(
+            column_headers={
+                "rank": "#",
+                "variant": "Process Variant (Activity Sequence)",
+                "case_count": "Cases",
+                "percentage_of_cases": "% of Cases",
+                "sample_case_id": "Sample Case",
+            },
+            monospace_columns=("sample_case_id",),
+        )
+        self._variants_table = QTableView()
+        self._variants_table.setModel(self._variants_model)
+        configure_table_view(self._variants_table)
+        self._variants_table.setSortingEnabled(False)
+        var_layout.addWidget(self._variants_table)
+        self._tabs.addTab(variants_tab, "Process Variants")
+
         layout.addWidget(self._tabs, 1)
 
     def set_data(self, log_ctx: LogContext, overview: OverviewResult) -> None:
@@ -155,7 +176,10 @@ class OverviewView(QWidget):
         self._view_attrs_btn.setEnabled(bool(self._available_columns))
         self._view_attrs_btn.setText(f"Attributes ({len(self._available_columns)})")
 
-        self._kpi_cases.set_value(f"{overview.total_cases:,}", subtext="")
+        self._kpi_cases.set_value(
+            f"{overview.total_cases:,}",
+            subtext=f"{overview.variant_count:,} process variants",
+        )
         self._kpi_events.set_value(
             f"{overview.total_events:,}",
             subtext=f"{len(overview.activity_frequency_df)} activities",
@@ -218,6 +242,22 @@ class OverviewView(QWidget):
 
         self._cases_model.set_dataframe(log_ctx.case_summary_df)
         self._cases_table.resizeColumnsToContents()
+
+        self._variants_model.set_dataframe(overview.variants_df)
+        self._variants_table.resizeColumnsToContents()
+        vhdr = self._variants_table.horizontalHeader()
+        if vhdr.count() >= 5:
+            vhdr.setStretchLastSection(False)
+            vhdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+            vhdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+            vhdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+            vhdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+            vhdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+            self._variants_table.setColumnWidth(0, 56)
+            self._variants_table.setColumnWidth(2, 95)
+            self._variants_table.setColumnWidth(3, 110)
+            self._variants_table.setColumnWidth(4, 125)
+
         self._update_inspect_state()
 
     def clear(self) -> None:
@@ -231,6 +271,7 @@ class OverviewView(QWidget):
         self._kpi_timespan.set_value("-", subtext="")
         self._freq_model.set_dataframe(pd.DataFrame())
         self._cases_model.set_dataframe(pd.DataFrame())
+        self._variants_model.set_dataframe(pd.DataFrame())
         self._inspect_btn.setEnabled(False)
 
     def _on_case_search_changed(self, text: str) -> None:

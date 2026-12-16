@@ -163,3 +163,187 @@ def test_duration_range_and_disabled_rule_behavior() -> None:
     assert same_ctx is ctx
     assert noop_sum.retained_case_count == 3
     assert noop_sum.applied_rule_count == 0
+
+
+def test_event_level_activity_prefix_and_lifecycle_filters_report_removed_activities() -> None:
+    ctx = make_log_context(
+        [
+            {"case_id": "C1", "activity": "A_SUBMITTED", "timestamp": "2011-11-01T00:15:00+01:00", "lifecycle": "COMPLETE"},
+            {"case_id": "C1", "activity": "W_Handle", "timestamp": "2011-11-01T01:00:00+01:00", "lifecycle": "START"},
+            {"case_id": "C1", "activity": "A_CANCELLED", "timestamp": "2011-11-01T02:00:00+01:00", "lifecycle": "COMPLETE"},
+            {"case_id": "C2", "activity": "O_CREATED", "timestamp": "2011-11-02T00:00:00+01:00", "lifecycle": "SCHEDULE"},
+        ]
+    )
+
+    # Event-level prefix filter (keep only A_*)
+    f_prefix, s_prefix = apply_filter_pipeline(
+        ctx,
+        [FilterRule(rule_id="ea1", rule_type="event_activity", params={"mode": "keep", "prefix": "A_"})],
+    )
+    assert s_prefix.retained_case_count == 1
+    assert s_prefix.retained_event_count == 2
+    assert s_prefix.retained_unique_activities == 2
+    assert s_prefix.retained_variant_count == 1
+    assert set(s_prefix.removed_activities) == {"O_CREATED", "W_Handle"}
+    assert f_prefix.events_df["concept:name"].tolist() == ["A_SUBMITTED", "A_CANCELLED"]
+
+    # Event-level lifecycle filter (keep only COMPLETE)
+    f_lc, s_lc = apply_filter_pipeline(
+        ctx,
+        [FilterRule(rule_id="el1", rule_type="event_lifecycle", params={"mode": "keep", "values": ["COMPLETE"]})],
+    )
+    assert s_lc.retained_event_count == 2
+    assert set(s_lc.removed_activities) == {"O_CREATED", "W_Handle"}
+
+
+def test_case_attribute_numeric_handles_string_typed_column() -> None:
+    import pandas as pd
+    from bpic17_analyzer.core.loader import build_log_context_from_dataframe
+
+    df = pd.DataFrame(
+        [
+            {"case:concept:name": "C1", "concept:name": "A_SUBMITTED", "time:timestamp": "2011-11-01T10:00:00+01:00", "case:AMOUNT_REQ": "10000"},
+            {"case:concept:name": "C2", "concept:name": "A_SUBMITTED", "time:timestamp": "2011-11-02T10:00:00+01:00", "case:AMOUNT_REQ": "20000"},
+            {"case:concept:name": "C3", "concept:name": "A_SUBMITTED", "time:timestamp": "2011-11-03T10:00:00+01:00", "case:AMOUNT_REQ": "25000"},
+        ]
+    )
+    ctx = build_log_context_from_dataframe(df)
+    opts = get_filter_options(ctx)
+    num_cols = [item["column"] for item in opts["numeric_attributes"]]
+    assert "case:AMOUNT_REQ" in num_cols
+
+    filtered_ctx, summary = apply_filter_pipeline(
+        ctx,
+        [
+            FilterRule(
+                rule_id="num1",
+                rule_type="case_attribute_numeric",
+                params={"attribute": "case:AMOUNT_REQ", "min_value": 10000, "max_value": 20000},
+            )
+        ],
+    )
+    assert summary.retained_case_count == 2
+    assert set(filtered_ctx.case_summary_df["case_id"]) == {"C1", "C2"}
+
+
+def test_time_window_original_timezone_vs_utc_and_top_k_variants(tmp_path) -> None:
+    import pandas as pd
+    from bpic17_analyzer.core.loader import build_log_context_from_dataframe, load_xes_log
+
+    # C1 starts at 2011-11-01 00:30+01:00 (= 2011-10-31 23:30 UTC!) and has an event in Dec 2011
+    # C2 starts at 2011-12-01 00:30+01:00 (= 2011-11-30 23:30 UTC!)
+    raw_df = pd.DataFrame(
+        [
+            {"case:concept:name": "C1", "concept:name": "A_SUBMITTED", "time:timestamp": "2011-11-01T00:30:00+01:00"},
+            {"case:concept:name": "C1", "concept:name": "A_DECLINED", "time:timestamp": "2011-12-05T10:00:00+01:00"},
+            {"case:concept:name": "C2", "concept:name": "A_SUBMITTED", "time:timestamp": "2011-12-01T00:30:00+01:00"},
+            {"case:concept:name": "C2", "concept:name": "A_DECLINED", "time:timestamp": "2011-12-02T10:00:00+01:00"},
+            {"case:concept:name": "C3", "concept:name": "A_SUBMITTED", "time:timestamp": "2011-11-15T12:00:00+01:00"},
+            {"case:concept:name": "C3", "concept:name": "A_APPROVED", "time:timestamp": "2011-11-16T12:00:00+01:00"},
+        ]
+    )
+    ctx = build_log_context_from_dataframe(raw_df)
+
+    # Original TZ November 2011 -> includes C1 and C3, excludes C2!
+    f_orig, s_orig = apply_filter_pipeline(
+        ctx,
+        [
+            FilterRule(
+                rule_id="tw_orig",
+                rule_type="time_window",
+                params={
+                    "scope": "case_start",
+                    "timezone_mode": "original",
+                    "start_time": "2011-11-01 00:00:00",
+                    "end_time": "2011-11-30 23:59:59",
+                },
+            )
+        ],
+    )
+    assert set(f_orig.case_summary_df["case_id"]) == {"C1", "C3"}
+    assert s_orig.retained_event_count == 4  # All events of C1 & C3 retained
+
+    # UTC November 2011 -> would shift C1 to Oct 31 and C2 to Nov 30
+    f_utc, _ = apply_filter_pipeline(
+        ctx,
+        [
+            FilterRule(
+                rule_id="tw_utc",
+                rule_type="time_window",
+                params={
+                    "scope": "case_start",
+                    "timezone_mode": "utc",
+                    "start_time": "2011-11-01 00:00:00",
+                    "end_time": "2011-11-30 23:59:59",
+                },
+            )
+        ],
+    )
+    assert set(f_utc.case_summary_df["case_id"]) == {"C2", "C3"}
+
+    # Chain with has_event_after Nov 30 -> only C1!
+    f_after, _ = apply_filter_pipeline(
+        ctx,
+        [
+            FilterRule(
+                rule_id="tw_orig",
+                rule_type="time_window",
+                params={
+                    "scope": "case_start",
+                    "timezone_mode": "original",
+                    "start_time": "2011-11-01",
+                    "end_time": "2011-11-30",
+                },
+            ),
+            FilterRule(
+                rule_id="tw_after",
+                rule_type="time_window",
+                params={
+                    "scope": "has_event_after",
+                    "timezone_mode": "original",
+                    "start_time": "2011-11-30 23:59:59.999999",
+                },
+            ),
+        ],
+    )
+    assert f_after.case_summary_df["case_id"].tolist() == ["C1"]
+
+    # Real XES XML file with +01:00 offset preserves original timezone through load_xes_log
+    xes_xml = """<?xml version="1.0" encoding="UTF-8" ?>
+<log xes.version="1.0" xmlns="http://www.xes-standard.org/">
+  <global scope="event"><date key="time:timestamp" value="1970-01-01T00:00:00.000+01:00"/></global>
+  <trace>
+    <string key="concept:name" value="C1"/>
+    <event>
+      <string key="concept:name" value="A_SUBMITTED"/>
+      <date key="time:timestamp" value="2011-11-01T00:30:00.000+01:00"/>
+    </event>
+  </trace>
+</log>"""
+    xes_file = tmp_path / "tz_test.xes"
+    xes_file.write_text(xes_xml, encoding="utf-8")
+    loaded_ctx = load_xes_log(xes_file)
+    f_loaded, _ = apply_filter_pipeline(
+        loaded_ctx,
+        [
+            FilterRule(
+                rule_id="tw_xml",
+                rule_type="time_window",
+                params={
+                    "scope": "case_start",
+                    "timezone_mode": "original",
+                    "start_time": "2011-11-01",
+                    "end_time": "2011-11-30",
+                },
+            )
+        ],
+    )
+    assert f_loaded.case_summary_df["case_id"].tolist() == ["C1"]
+
+    # Top-1 variant -> (A_SUBMITTED -> A_DECLINED) appears in C1 & C2 (2 cases)
+    f_var, s_var = apply_filter_pipeline(
+        ctx,
+        [FilterRule(rule_id="vk1", rule_type="variant_top_k", params={"top_k": 1})],
+    )
+    assert s_var.retained_variant_count == 1
+    assert set(f_var.case_summary_df["case_id"]) == {"C1", "C2"}

@@ -1,4 +1,4 @@
-"""General-purpose case-level filter pipeline (Disco-style) with zero PySide6 imports."""
+"""General-purpose event-level & case-level filter pipeline (Disco-style) with zero PySide6 imports."""
 
 from __future__ import annotations
 
@@ -12,27 +12,38 @@ import pandas as pd
 from bpic17_analyzer.core.constants import (
     ACTIVITY_COL,
     CASE_ID_COL,
+    INTERNAL_COLUMNS,
     INVALID_RESOURCE_TOKENS,
     LIFECYCLE_COL,
+    LOCAL_TIMESTAMP_COL,
     RESOURCE_COL,
+    TIMESTAMP_COL,
 )
-from bpic17_analyzer.core.durations import compute_mean_cycle_time_days
+from bpic17_analyzer.core.durations import compute_case_summary, compute_mean_cycle_time_days
 from bpic17_analyzer.core.loader import _build_case_row_slices
 from bpic17_analyzer.core.models import LogContext
+from bpic17_analyzer.core.overview import compute_activity_case_stats, compute_process_variants
 
 FilterRuleType = Literal[
+    "event_activity",
+    "event_lifecycle",
+    "case_attribute_numeric",
     "activity_contains",
     "activity_exclude",
     "endpoints",
+    "time_window",
+    "variant_top_k",
     "follower",
     "rework",
     "duration",
 ]
 
+EVENT_LEVEL_RULE_TYPES: frozenset[str] = frozenset({"event_activity", "event_lifecycle"})
+
 
 @dataclass(frozen=True)
 class FilterRule:
-    """Single dynamic case-level filter rule applied in Filter Studio."""
+    """Single dynamic event-level or case-level filter rule applied in Filter Studio."""
 
     rule_id: str
     rule_type: FilterRuleType
@@ -43,7 +54,7 @@ class FilterRule:
 
 @dataclass(frozen=True)
 class FilterExecutionSummary:
-    """Before/after retention statistics for an executed filter pipeline."""
+    """Before/after retention statistics, activity counts, and variants for a filter pipeline."""
 
     original_case_count: int
     retained_case_count: int
@@ -54,10 +65,17 @@ class FilterExecutionSummary:
     applied_rule_count: int
     active_rule_summaries: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    original_unique_activities: int = 0
+    retained_unique_activities: int = 0
+    removed_activities: list[str] = field(default_factory=list)
+    retained_variant_count: int = 0
+    activity_stats_df: pd.DataFrame = field(default_factory=pd.DataFrame)
+    variants_df: pd.DataFrame = field(default_factory=pd.DataFrame)
+    has_event_level_rules: bool = False
 
 
 def get_filter_options(log_ctx: LogContext) -> dict[str, Any]:
-    """Extract dynamic dropdown options directly from the active/raw event log."""
+    """Extract dynamic dropdown options, numeric attributes, time bounds, and variants from log."""
     events_df = log_ctx.events_df
     summary_df = log_ctx.case_summary_df
 
@@ -81,8 +99,68 @@ def get_filter_options(log_ctx: LogContext) -> dict[str, Any]:
             if val.lower() not in INVALID_RESOURCE_TOKENS
         )
 
+    # Dynamically discover numeric or numeric-string attributes (e.g., case:AMOUNT_REQ, Age, CRP)
+    excluded_cols = {
+        CASE_ID_COL,
+        ACTIVITY_COL,
+        TIMESTAMP_COL,
+        LIFECYCLE_COL,
+        RESOURCE_COL,
+        *INTERNAL_COLUMNS,
+    }
+    numeric_attributes: list[dict[str, Any]] = []
+    for col in events_df.columns:
+        if col in excluded_cols:
+            continue
+        series = events_df[col]
+        if pd.api.types.is_bool_dtype(series) or pd.api.types.is_datetime64_any_dtype(series):
+            continue
+        non_null = series.dropna()
+        if non_null.empty:
+            continue
+        if pd.api.types.is_numeric_dtype(series):
+            num_vals = non_null.astype("float64")
+        else:
+            # Sample first 2000 non-null values for fast check on large logs
+            sample = non_null.iloc[: min(2000, len(non_null))]
+            sample_num = pd.to_numeric(sample, errors="coerce")
+            if float(sample_num.notna().mean()) < 0.95:
+                continue
+            num_vals = pd.to_numeric(non_null, errors="coerce").dropna()
+        finite_vals = num_vals[np.isfinite(num_vals)]
+        if finite_vals.empty:
+            continue
+        numeric_attributes.append(
+            {
+                "column": str(col),
+                "min": float(finite_vals.min()),
+                "max": float(finite_vals.max()),
+            }
+        )
+    numeric_attributes.sort(key=lambda item: (0 if item["column"].startswith("case:") else 1, item["column"]))
+
     min_days = float(summary_df["duration_days"].min()) if not summary_df.empty else 0.0
     max_days = float(summary_df["duration_days"].max()) if not summary_df.empty else 0.0
+
+    # Local (original timezone) & UTC time bounds
+    if LOCAL_TIMESTAMP_COL in events_df.columns and not events_df.empty:
+        min_local = pd.Timestamp(events_df[LOCAL_TIMESTAMP_COL].min())
+        max_local = pd.Timestamp(events_df[LOCAL_TIMESTAMP_COL].max())
+    elif not events_df.empty:
+        min_local = pd.Timestamp(events_df[TIMESTAMP_COL].min()).tz_localize(None)
+        max_local = pd.Timestamp(events_df[TIMESTAMP_COL].max()).tz_localize(None)
+    else:
+        min_local = pd.NaT
+        max_local = pd.NaT
+
+    if not events_df.empty:
+        min_utc = pd.Timestamp(events_df[TIMESTAMP_COL].min())
+        max_utc = pd.Timestamp(events_df[TIMESTAMP_COL].max())
+    else:
+        min_utc = pd.NaT
+        max_utc = pd.NaT
+
+    variants_df = compute_process_variants(events_df)
 
     return {
         "activities": activities,
@@ -90,8 +168,14 @@ def get_filter_options(log_ctx: LogContext) -> dict[str, Any]:
         "resources": resources,
         "has_lifecycle": log_ctx.validation.has_lifecycle,
         "has_resource": log_ctx.validation.has_resource,
+        "numeric_attributes": numeric_attributes,
         "min_duration_days": min_days,
         "max_duration_days": max_days,
+        "min_local_timestamp": min_local,
+        "max_local_timestamp": max_local,
+        "min_utc_timestamp": min_utc,
+        "max_utc_timestamp": max_utc,
+        "variant_count": int(len(variants_df)),
     }
 
 
@@ -101,6 +185,47 @@ def describe_filter_rule(rule: FilterRule) -> str:
         return rule.summary.strip()
 
     p = rule.params
+    if rule.rule_type == "event_activity":
+        mode = "Keep" if str(p.get("mode", "keep")).lower() != "exclude" else "Exclude"
+        prefix = str(p.get("prefix", "")).strip()
+        vals = [str(v) for v in p.get("values", []) if str(v).strip()]
+        if prefix:
+            return f"[Event] {mode} activities starting with '{prefix}'"
+        return f"[Event] {mode} activities in [{', '.join(vals)}]"
+
+    if rule.rule_type == "event_lifecycle":
+        mode = "Keep" if str(p.get("mode", "keep")).lower() != "exclude" else "Exclude"
+        vals = ", ".join(str(v) for v in p.get("values", []))
+        return f"[Event] {mode} lifecycle in [{vals}]"
+
+    if rule.rule_type == "case_attribute_numeric":
+        attr = str(p.get("attribute", ""))
+        lo = p.get("min_value")
+        hi = p.get("max_value")
+        lo_str = f"{float(lo):g}" if lo is not None else "-inf"
+        hi_str = f"{float(hi):g}" if hi is not None else "inf"
+        return f"[Case] Attribute {attr} in [{lo_str}, {hi_str}]"
+
+    if rule.rule_type == "time_window":
+        scope = str(p.get("scope", "case_start"))
+        tz_mode = "Original TZ" if str(p.get("timezone_mode", "original")).lower() != "utc" else "UTC"
+        st = str(p.get("start_time") or "").strip()
+        et = str(p.get("end_time") or "").strip()
+        if scope == "has_event_after":
+            return f"[Case] Has event after {st} ({tz_mode})"
+        if scope == "has_event_before":
+            return f"[Case] Has event before {et} ({tz_mode})"
+        scope_lbl = {
+            "case_start": "Case Start",
+            "case_end": "Case End",
+            "any_event": "Any Event",
+        }.get(scope, scope)
+        return f"[Case] Time ({scope_lbl}, {tz_mode}): [{st or '-inf'}, {et or 'inf'}]"
+
+    if rule.rule_type == "variant_top_k":
+        top_k = max(1, int(p.get("top_k", 5)))
+        return f"[Case] Top-{top_k} Most Frequent Process Variants"
+
     if rule.rule_type == "activity_contains":
         attr = p.get("attribute", ACTIVITY_COL)
         mode = str(p.get("match_mode", "any")).upper()
@@ -153,17 +278,23 @@ def apply_filter_pipeline(
     raw_ctx: LogContext,
     rules: Sequence[FilterRule],
 ) -> tuple[LogContext, FilterExecutionSummary]:
-    """Apply enabled case-level filter rules sequentially (AND logic) to raw_ctx.
+    """Apply enabled event-level and case-level filter rules sequentially (AND logic).
 
-    Always preserves full unfiltered traces and original precomputed durations from
-    ``raw_ctx.case_summary_df``.
+    - Case-level rules preserve full unfiltered traces and precomputed durations.
+    - Event-level rules prune non-matching events, drop 0-event cases, and recompute
+      case summaries on the resulting sublog.
     """
     original_cases = int(len(raw_ctx.case_summary_df))
     original_events = int(len(raw_ctx.events_df))
+    orig_act_set = set(
+        raw_ctx.events_df[ACTIVITY_COL].dropna().astype(str).str.strip().unique().tolist()
+    )
 
     enabled_rules = [r for r in rules if r.enabled]
     if not enabled_rules:
         mean_days = compute_mean_cycle_time_days(raw_ctx.case_summary_df)
+        act_stats = compute_activity_case_stats(raw_ctx.events_df, original_cases)
+        variants_df = compute_process_variants(raw_ctx.events_df)
         summary = FilterExecutionSummary(
             original_case_count=original_cases,
             retained_case_count=original_cases,
@@ -174,64 +305,76 @@ def apply_filter_pipeline(
             applied_rule_count=0,
             active_rule_summaries=[],
             warnings=[],
+            original_unique_activities=len(orig_act_set),
+            retained_unique_activities=len(orig_act_set),
+            removed_activities=[],
+            retained_variant_count=int(len(variants_df)),
+            activity_stats_df=act_stats,
+            variants_df=variants_df,
+            has_event_level_rules=False,
         )
         return raw_ctx, summary
 
-    retained_ids: set[str] = set(raw_ctx.case_summary_df["case_id"].astype(str))
+    current_ctx = raw_ctx
     warnings: list[str] = []
     active_summaries: list[str] = []
+    has_event_level = False
 
     for rule in enabled_rules:
         active_summaries.append(describe_filter_rule(rule))
-        if not retained_ids:
+        if current_ctx.events_df.empty:
             continue
-        matched_ids, rule_warnings = _evaluate_single_rule(raw_ctx, rule)
-        warnings.extend(rule_warnings)
-        retained_ids &= matched_ids
 
-    if not retained_ids:
-        empty_events = raw_ctx.events_df.iloc[0:0].copy().reset_index(drop=True)
-        empty_summary = raw_ctx.case_summary_df.iloc[0:0].copy().reset_index(drop=True)
-        filtered_ctx = LogContext(
-            file_path=raw_ctx.file_path,
-            events_df=empty_events,
-            case_summary_df=empty_summary,
-            case_row_slices={},
-            validation=raw_ctx.validation,
-        )
+        if rule.rule_type in EVENT_LEVEL_RULE_TYPES:
+            has_event_level = True
+            filtered_events, rule_warnings = _apply_event_level_rule(current_ctx, rule)
+            warnings.extend(rule_warnings)
+            if filtered_events.empty:
+                current_ctx = _build_empty_context(raw_ctx)
+            else:
+                filtered_events = filtered_events.reset_index(drop=True)
+                recomputed_summary = compute_case_summary(filtered_events)
+                recomputed_slices = _build_case_row_slices(filtered_events)
+                current_ctx = LogContext(
+                    file_path=raw_ctx.file_path,
+                    events_df=filtered_events,
+                    case_summary_df=recomputed_summary,
+                    case_row_slices=recomputed_slices,
+                    validation=raw_ctx.validation,
+                )
+        else:
+            matched_ids, rule_warnings = _evaluate_case_level_rule(current_ctx, rule)
+            warnings.extend(rule_warnings)
+            if not matched_ids:
+                current_ctx = _build_empty_context(raw_ctx)
+            else:
+                events_mask = current_ctx.events_df[CASE_ID_COL].isin(matched_ids)
+                next_events = current_ctx.events_df.loc[events_mask].copy().reset_index(drop=True)
+                summary_mask = current_ctx.case_summary_df["case_id"].isin(matched_ids)
+                next_summary = current_ctx.case_summary_df.loc[summary_mask].copy().reset_index(drop=True)
+                next_slices = _build_case_row_slices(next_events)
+                current_ctx = LogContext(
+                    file_path=raw_ctx.file_path,
+                    events_df=next_events,
+                    case_summary_df=next_summary,
+                    case_row_slices=next_slices,
+                    validation=raw_ctx.validation,
+                )
+
+    retained_cases = int(len(current_ctx.case_summary_df))
+    retained_events = int(len(current_ctx.events_df))
+    if retained_cases == 0:
         warnings.append("Active filter pipeline retained 0 cases.")
-        exec_summary = FilterExecutionSummary(
-            original_case_count=original_cases,
-            retained_case_count=0,
-            retained_case_percentage=0.0,
-            original_event_count=original_events,
-            retained_event_count=0,
-            filtered_mean_duration_days=None,
-            applied_rule_count=len(enabled_rules),
-            active_rule_summaries=active_summaries,
-            warnings=warnings,
-        )
-        return filtered_ctx, exec_summary
 
-    events_mask = raw_ctx.events_df[CASE_ID_COL].isin(retained_ids)
-    filtered_events = raw_ctx.events_df.loc[events_mask].copy().reset_index(drop=True)
-
-    summary_mask = raw_ctx.case_summary_df["case_id"].isin(retained_ids)
-    filtered_summary = raw_ctx.case_summary_df.loc[summary_mask].copy().reset_index(drop=True)
-
-    filtered_slices = _build_case_row_slices(filtered_events)
-    filtered_ctx = LogContext(
-        file_path=raw_ctx.file_path,
-        events_df=filtered_events,
-        case_summary_df=filtered_summary,
-        case_row_slices=filtered_slices,
-        validation=raw_ctx.validation,
+    retained_act_set = set(
+        current_ctx.events_df[ACTIVITY_COL].dropna().astype(str).str.strip().unique().tolist()
     )
+    removed_activities = sorted(orig_act_set - retained_act_set)
+    act_stats = compute_activity_case_stats(current_ctx.events_df, retained_cases)
+    variants_df = compute_process_variants(current_ctx.events_df)
 
-    retained_cases = int(len(filtered_summary))
-    retained_events = int(len(filtered_events))
     retained_pct = (retained_cases / original_cases * 100.0) if original_cases > 0 else 0.0
-    mean_days = compute_mean_cycle_time_days(filtered_summary)
+    mean_days = compute_mean_cycle_time_days(current_ctx.case_summary_df)
 
     exec_summary = FilterExecutionSummary(
         original_case_count=original_cases,
@@ -243,31 +386,232 @@ def apply_filter_pipeline(
         applied_rule_count=len(enabled_rules),
         active_rule_summaries=active_summaries,
         warnings=warnings,
+        original_unique_activities=len(orig_act_set),
+        retained_unique_activities=len(retained_act_set),
+        removed_activities=removed_activities,
+        retained_variant_count=int(len(variants_df)),
+        activity_stats_df=act_stats,
+        variants_df=variants_df,
+        has_event_level_rules=has_event_level,
     )
-    return filtered_ctx, exec_summary
+    return current_ctx, exec_summary
 
 
-def _evaluate_single_rule(
-    raw_ctx: LogContext,
+def _build_empty_context(raw_ctx: LogContext) -> LogContext:
+    empty_events = raw_ctx.events_df.iloc[0:0].copy().reset_index(drop=True)
+    empty_summary = raw_ctx.case_summary_df.iloc[0:0].copy().reset_index(drop=True)
+    return LogContext(
+        file_path=raw_ctx.file_path,
+        events_df=empty_events,
+        case_summary_df=empty_summary,
+        case_row_slices={},
+        validation=raw_ctx.validation,
+    )
+
+
+def _apply_event_level_rule(
+    ctx: LogContext,
+    rule: FilterRule,
+) -> tuple[pd.DataFrame, list[str]]:
+    df = ctx.events_df
+    p = rule.params
+
+    if rule.rule_type == "event_activity":
+        mode = str(p.get("mode", "keep")).strip().lower()
+        prefix = str(p.get("prefix", "")).strip()
+        target_set = _normalized_value_set(p.get("values", []))
+        act_clean = df[ACTIVITY_COL].fillna("").astype(str).str.strip()
+
+        if prefix:
+            match_mask = act_clean.str.lower().str.startswith(prefix.lower())
+        elif target_set:
+            match_mask = act_clean.str.lower().isin(target_set)
+        else:
+            return df.copy(), []
+
+        if mode == "exclude":
+            match_mask = ~match_mask
+        return df.loc[match_mask].copy(), []
+
+    if rule.rule_type == "event_lifecycle":
+        if not ctx.validation.has_lifecycle or LIFECYCLE_COL not in df.columns:
+            return df.iloc[0:0].copy(), [
+                "Event lifecycle filter requires 'lifecycle:transition', which is missing in this log."
+            ]
+        mode = str(p.get("mode", "keep")).strip().lower()
+        target_set = _normalized_value_set(p.get("values", []))
+        if not target_set:
+            return df.copy(), []
+        lc_norm = df[LIFECYCLE_COL].fillna("").astype(str).str.strip().str.lower()
+        match_mask = lc_norm.isin(target_set)
+        if mode == "exclude":
+            match_mask = ~match_mask
+        return df.loc[match_mask].copy(), []
+
+    raise ValueError(f"Unsupported event-level rule_type: {rule.rule_type}")
+
+
+def _evaluate_case_level_rule(
+    ctx: LogContext,
     rule: FilterRule,
 ) -> tuple[set[str], list[str]]:
     if rule.rule_type == "activity_contains":
-        return _eval_activity_contains(raw_ctx, rule.params)
+        return _eval_activity_contains(ctx, rule.params)
     if rule.rule_type == "activity_exclude":
-        return _eval_activity_exclude(raw_ctx, rule.params)
+        return _eval_activity_exclude(ctx, rule.params)
     if rule.rule_type == "endpoints":
-        return _eval_endpoints(raw_ctx, rule.params)
+        return _eval_endpoints(ctx, rule.params)
     if rule.rule_type == "follower":
-        return _eval_follower(raw_ctx, rule.params)
+        return _eval_follower(ctx, rule.params)
     if rule.rule_type == "rework":
-        return _eval_rework(raw_ctx, rule.params)
+        return _eval_rework(ctx, rule.params)
     if rule.rule_type == "duration":
-        return _eval_duration(raw_ctx, rule.params)
+        return _eval_duration(ctx, rule.params)
+    if rule.rule_type == "case_attribute_numeric":
+        return _eval_case_attribute_numeric(ctx, rule.params)
+    if rule.rule_type == "time_window":
+        return _eval_time_window(ctx, rule.params)
+    if rule.rule_type == "variant_top_k":
+        return _eval_variant_top_k(ctx, rule.params)
     raise ValueError(f"Unsupported filter rule_type: {rule.rule_type}")
 
 
 def _normalized_value_set(values: Sequence[Any]) -> set[str]:
     return {str(v).strip().lower() for v in values if v is not None and str(v).strip() != ""}
+
+
+def _eval_case_attribute_numeric(
+    ctx: LogContext,
+    params: dict[str, Any],
+) -> tuple[set[str], list[str]]:
+    attribute = str(params.get("attribute", "")).strip()
+    min_val = params.get("min_value")
+    max_val = params.get("max_value")
+    df = ctx.events_df
+
+    if not attribute:
+        return set(ctx.case_summary_df["case_id"].astype(str)), []
+    if attribute not in df.columns:
+        return set(), [f"Attribute filter skipped/empty: column '{attribute}' not found in event log."]
+
+    numeric_series = pd.to_numeric(df[attribute], errors="coerce")
+    # Take first non-null numeric value per case (standard case-attribute semantics)
+    valid_rows = pd.DataFrame(
+        {
+            "case_id": df[CASE_ID_COL].astype(str),
+            "_num": numeric_series,
+        }
+    ).dropna(subset=["_num"])
+    if valid_rows.empty:
+        return set(), [f"Column '{attribute}' contains no numeric values."]
+
+    per_case = valid_rows.groupby("case_id", sort=False)["_num"].first()
+    mask = pd.Series(True, index=per_case.index)
+    if min_val is not None:
+        mask &= per_case >= float(min_val)
+    if max_val is not None:
+        mask &= per_case <= float(max_val)
+    return set(per_case.index[mask].astype(str)), []
+
+
+def _parse_bound_timestamp(raw_val: Any, *, tz_mode: str, is_end: bool) -> pd.Timestamp | None:
+    if raw_val is None:
+        return None
+    s = str(raw_val).strip()
+    if not s:
+        return None
+    ts = pd.Timestamp(s)
+    # If date-only (e.g., "2011-11-30") and used as inclusive upper bound, extend to end of day
+    if is_end and len(s) <= 10 and "T" not in s and " " not in s:
+        ts = ts + pd.Timedelta(hours=23, minutes=59, seconds=59, microseconds=999999)
+    if tz_mode == "utc":
+        if ts.tzinfo is None:
+            ts = ts.tz_localize("UTC")
+        else:
+            ts = ts.tz_convert("UTC")
+    else:
+        if ts.tzinfo is not None:
+            ts = ts.tz_localize(None)
+    return ts
+
+
+def _eval_time_window(
+    ctx: LogContext,
+    params: dict[str, Any],
+) -> tuple[set[str], list[str]]:
+    scope = str(params.get("scope", "case_start")).strip().lower()
+    tz_mode = str(params.get("timezone_mode", "original")).strip().lower()
+    df = ctx.events_df
+    warnings: list[str] = []
+
+    if tz_mode == "original" and LOCAL_TIMESTAMP_COL in df.columns:
+        ts_series = df[LOCAL_TIMESTAMP_COL]
+    else:
+        if tz_mode == "original":
+            warnings.append("Original timezone column unavailable; falling back to UTC timestamps.")
+            tz_mode = "utc"
+        ts_series = df[TIMESTAMP_COL]
+
+    start_bound = _parse_bound_timestamp(params.get("start_time"), tz_mode=tz_mode, is_end=False)
+    end_bound = _parse_bound_timestamp(params.get("end_time"), tz_mode=tz_mode, is_end=True)
+
+    if scope == "has_event_after":
+        if start_bound is None:
+            return set(ctx.case_summary_df["case_id"].astype(str)), warnings
+        matched = df.loc[ts_series > start_bound, CASE_ID_COL].astype(str).unique()
+        return set(matched), warnings
+
+    if scope == "has_event_before":
+        if end_bound is None:
+            return set(ctx.case_summary_df["case_id"].astype(str)), warnings
+        matched = df.loc[ts_series < end_bound, CASE_ID_COL].astype(str).unique()
+        return set(matched), warnings
+
+    if scope == "any_event":
+        mask = pd.Series(True, index=df.index)
+        if start_bound is not None:
+            mask &= ts_series >= start_bound
+        if end_bound is not None:
+            mask &= ts_series <= end_bound
+        matched = df.loc[mask, CASE_ID_COL].astype(str).unique()
+        return set(matched), warnings
+
+    if scope == "case_end":
+        edge_rows = df.groupby(CASE_ID_COL, sort=False).tail(1)
+    else:
+        # Default: case_start (first event timestamp per case)
+        edge_rows = df.groupby(CASE_ID_COL, sort=False).head(1)
+
+    edge_ts = ts_series.loc[edge_rows.index]
+    mask = pd.Series(True, index=edge_rows.index)
+    if start_bound is not None:
+        mask &= edge_ts >= start_bound
+    if end_bound is not None:
+        mask &= edge_ts <= end_bound
+    matched = edge_rows.loc[mask, CASE_ID_COL].astype(str).unique()
+    return set(matched), warnings
+
+
+def _eval_variant_top_k(
+    ctx: LogContext,
+    params: dict[str, Any],
+) -> tuple[set[str], list[str]]:
+    top_k = max(1, int(params.get("top_k", 5)))
+    df = ctx.events_df
+    if df.empty:
+        return set(), []
+
+    variants_df = compute_process_variants(df)
+    top_variants = set(variants_df.head(top_k)["variant"].astype(str).tolist())
+    if not top_variants:
+        return set(), []
+
+    case_variants = (
+        df.groupby(CASE_ID_COL, sort=False)[ACTIVITY_COL]
+        .agg(lambda s: " -> ".join(s.astype(str)))
+    )
+    matched = case_variants[case_variants.isin(top_variants)].index.astype(str)
+    return set(matched), []
 
 
 def _eval_activity_contains(

@@ -47,7 +47,17 @@ def test_discover_alpha_and_inductive_return_consistent_metadata() -> None:
     assert ind.evaluated_event_count == 6
     assert ind.place_count > 0
     assert ind.transition_count >= 3
+    assert ind.visible_transition_count == ind.transition_count - ind.silent_transition_count
     assert ind.arc_count > 0
+
+    from bpic17_analyzer.core.discovery import discover_heuristics
+
+    heur = discover_heuristics(ctx)
+    assert heur.algorithm == "heuristics"
+    assert heur.parameters["dependency_threshold"] == pytest.approx(0.5)
+    assert heur.place_count > 0
+    assert heur.visible_transition_count >= 3
+    assert heur.arc_count > 0
 
 
 def test_discovery_rejects_empty_filtered_log() -> None:

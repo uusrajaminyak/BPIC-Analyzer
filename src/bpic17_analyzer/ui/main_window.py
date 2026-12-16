@@ -253,6 +253,7 @@ class MainWindow(QMainWindow):
         self._controller.discoveryCompleted.connect(self._discovery_view.set_discovery_result)
         self._controller.evaluationCleared.connect(self._discovery_view.clear_evaluation)
         self._controller.evaluationCompleted.connect(self._discovery_view.set_evaluation_result)
+        self._controller.comparisonUpdated.connect(self._discovery_view.set_comparison_df)
         self._controller.exportCompleted.connect(self._on_export_completed)
         self._controller.errorOccurred.connect(self._on_error)
 
@@ -261,12 +262,14 @@ class MainWindow(QMainWindow):
         self._filter_studio_view.applyFiltersRequested.connect(self._controller.apply_filters)
         self._filter_studio_view.resetFiltersRequested.connect(self._controller.reset_filters)
         self._filter_studio_view.inspectCaseRequested.connect(self._jump_to_case_explorer)
+        self._filter_studio_view.exportXesRequested.connect(self._prompt_export_sublog_xes)
 
         self._discovery_view.runDiscoveryRequested.connect(self._controller.run_discovery)
         self._discovery_view.evaluateRequested.connect(self._controller.run_evaluation)
         self._discovery_view.exportPngRequested.connect(self._prompt_export_petri_png)
         self._discovery_view.exportSvgRequested.connect(self._prompt_export_petri_svg)
         self._discovery_view.exportMetricsCsvRequested.connect(self._prompt_export_discovery_csv)
+        self._discovery_view.exportComparisonCsvRequested.connect(self._prompt_export_comparison_csv)
 
         # FBPM Ch.11 views -> Controller / Navigation
         self._ex11_7_view.runRequested.connect(self._controller.run_exercise_11_7)
@@ -395,8 +398,8 @@ class MainWindow(QMainWindow):
     def _on_export_completed(self, saved_path: str) -> None:
         QMessageBox.information(
             self,
-            "CSV Export Complete",
-            f"Saved CSV file successfully:\n{saved_path}",
+            "Export Complete",
+            f"Saved file successfully:\n{saved_path}",
         )
 
     def _on_error(self, message: str) -> None:
@@ -522,6 +525,29 @@ class MainWindow(QMainWindow):
         )
         if selected:
             self._controller.export_discovery_report(Path(selected))
+
+    def _prompt_export_comparison_csv(self) -> None:
+        selected, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Algorithm Comparison Table (CSV)",
+            str(Path.cwd() / "model_comparison_table.csv"),
+            "CSV Files (*.csv)",
+        )
+        if selected:
+            self._controller.export_comparison_table(Path(selected))
+
+    def _prompt_export_sublog_xes(self) -> None:
+        ctx = self._controller.active_log_context
+        if ctx is None or ctx.events_df.empty:
+            return
+        selected, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Active Event Log as XES",
+            str(Path.cwd() / "filtered_sublog.xes"),
+            "XES Event Logs (*.xes);;All Files (*.*)",
+        )
+        if selected:
+            self._controller.export_active_log_xes(Path(selected))
 
     def _show_about_dialog(self) -> None:
         dlg = QDialog(self)

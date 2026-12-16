@@ -13,8 +13,15 @@ LIFECYCLE_COL = "lifecycle:transition"
 RESOURCE_COL = "org:resource"
 OPTIONAL_COLUMNS: tuple[str, ...] = (LIFECYCLE_COL, RESOURCE_COL)
 
-# Internal deterministic physical-order tie-breaker column
+# Internal deterministic physical-order tie-breaker & original-timezone preservation columns
 ORIGINAL_ORDER_COL = "_original_order"
+LOCAL_TIMESTAMP_COL = "_local_timestamp"
+TZ_OFFSET_COL = "_tz_offset"
+INTERNAL_COLUMNS: tuple[str, ...] = (
+    ORIGINAL_ORDER_COL,
+    LOCAL_TIMESTAMP_COL,
+    TZ_OFFSET_COL,
+)
 
 # Time unit conversion
 SECONDS_PER_DAY = 86400.0

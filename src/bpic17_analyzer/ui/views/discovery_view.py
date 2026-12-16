@@ -4,16 +4,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas as pd
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSplitter,
+    QTableView,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -21,7 +25,9 @@ from PySide6.QtWidgets import (
 from bpic17_analyzer.core.discovery import DiscoveryResult
 from bpic17_analyzer.core.evaluation import EvaluationResult, MetricValue
 from bpic17_analyzer.core.petri_layout import PetriGraphLayout
+from bpic17_analyzer.ui.models.dataframe_model import DataFrameTableModel
 from bpic17_analyzer.ui.theme import badge_stylesheet
+from bpic17_analyzer.ui.views import configure_table_view
 from bpic17_analyzer.ui.widgets.petri_canvas import PetriNetCanvasWidget
 
 
@@ -99,13 +105,14 @@ class _QualityMetricCard(QFrame):
 
 
 class DiscoveryView(QWidget):
-    """Process Discovery (Alpha / Inductive), Interactive Petri Net Canvas, and F11/F12 Evaluation."""
+    """Process Discovery (Alpha / Heuristics / Inductive), Petri Canvas, Evaluation & Comparison."""
 
-    runDiscoveryRequested = Signal(str)  # "alpha" or "inductive"
+    runDiscoveryRequested = Signal(str)  # "alpha", "heuristics", or "inductive"
     evaluateRequested = Signal()
     exportPngRequested = Signal()
     exportSvgRequested = Signal()
     exportMetricsCsvRequested = Signal()
+    exportComparisonCsvRequested = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -127,6 +134,7 @@ class DiscoveryView(QWidget):
 
         self._alg_combo = QComboBox()
         self._alg_combo.addItem("Alpha Miner (Default)", userData="alpha")
+        self._alg_combo.addItem("Heuristics Miner (Default)", userData="heuristics")
         self._alg_combo.addItem("Inductive Miner (noise_threshold=0.0)", userData="inductive")
 
         self._run_btn = QPushButton("Run Discovery")
@@ -239,7 +247,36 @@ class DiscoveryView(QWidget):
         splitter.setStretchFactor(1, 32)
         splitter.setSizes([760, 360])
 
-        layout.addWidget(splitter, 1)
+        # Main Tabs: Model & Evaluation | Comparison Table (Alpha vs Heuristics vs Inductive)
+        self._main_tabs = QTabWidget()
+        self._main_tabs.addTab(splitter, "Model & Evaluation")
+
+        comp_tab = QWidget()
+        comp_layout = QVBoxLayout(comp_tab)
+        comp_layout.setContentsMargins(10, 10, 10, 10)
+        comp_layout.setSpacing(8)
+
+        comp_bar = QHBoxLayout()
+        comp_lbl = QLabel(
+            "Comparison on Active Log (Run Discovery & Evaluate each algorithm to populate)"
+        )
+        comp_lbl.setObjectName("KpiSubtext")
+        self._export_comp_btn = QPushButton("Export Comparison CSV")
+        self._export_comp_btn.setEnabled(False)
+        self._export_comp_btn.clicked.connect(self.exportComparisonCsvRequested.emit)
+        comp_bar.addWidget(comp_lbl, 1)
+        comp_bar.addWidget(self._export_comp_btn)
+        comp_layout.addLayout(comp_bar)
+
+        self._comparison_model = DataFrameTableModel()
+        self._comparison_table = QTableView()
+        self._comparison_table.setModel(self._comparison_model)
+        configure_table_view(self._comparison_table)
+        self._comparison_table.setSortingEnabled(False)
+        comp_layout.addWidget(self._comparison_table, 1)
+
+        self._main_tabs.addTab(comp_tab, "Comparison Table")
+        layout.addWidget(self._main_tabs, 1)
 
     @property
     def canvas(self) -> PetriNetCanvasWidget:
@@ -266,8 +303,8 @@ class DiscoveryView(QWidget):
             f"{discovery.algorithm_label}  |  {scope} ({discovery.evaluated_case_count:,} cases, "
             f"{discovery.evaluated_event_count:,} events)  |  "
             f"Discovery: {discovery.discovery_time_seconds:.4f}s  |  PM4Py {discovery.pm4py_version}\n"
-            f"Structure: {discovery.place_count}P / {discovery.transition_count}T "
-            f"({discovery.silent_transition_count} tau) / {discovery.arc_count}A  |  "
+            f"Structure: {discovery.place_count} Places / {discovery.visible_transition_count} Visible T / "
+            f"{discovery.silent_transition_count} Silent T (tau) / {discovery.arc_count} Arcs  |  "
             f"Initial Marking: {im_str}  |  Final Marking: {fm_str}"
         )
         self._meta_label.setToolTip(f"Filter Scope: {discovery.filter_description}")
@@ -338,6 +375,20 @@ class DiscoveryView(QWidget):
 
     def export_canvas_svg(self, output_path: Path | str) -> Path:
         return self._canvas.export_svg(output_path)
+
+    def set_comparison_df(self, df: pd.DataFrame) -> None:
+        self._comparison_model.set_dataframe(df)
+        self._comparison_table.resizeColumnsToContents()
+        hdr = self._comparison_table.horizontalHeader()
+        if hdr.count() >= 4:
+            hdr.setStretchLastSection(False)
+            for idx in range(hdr.count()):
+                hdr.setSectionResizeMode(idx, QHeaderView.ResizeMode.Stretch)
+        has_any = False
+        if not df.empty and len(df.columns) > 1:
+            vals = df.iloc[:, 1:].to_numpy().ravel().tolist()
+            has_any = any(str(v) not in ("-", "") for v in vals)
+        self._export_comp_btn.setEnabled(has_any)
 
     def _emit_run_discovery(self) -> None:
         alg = str(self._alg_combo.currentData())
