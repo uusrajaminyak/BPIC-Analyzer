@@ -326,6 +326,23 @@ def test_discovery_view_canvas_simulator_evaluation_and_exports(
     assert controller.active_discovery is not None
     assert controller.active_discovery.algorithm == "alpha"
 
+    # Heuristics Miner & 3-algorithm Comparison Table check
+    assert controller.run_discovery("heuristics") is True
+    _pump_events_until_idle(controller)
+    assert controller.active_discovery is not None
+    assert controller.active_discovery.algorithm == "heuristics"
+    comp_df = controller.build_comparison_df()
+    assert list(comp_df.columns) == ["Parameter", "Alpha Miner", "Heuristics Miner", "Inductive Miner"]
+    assert comp_df.loc[comp_df["Parameter"] == "Fitness", "Inductive Miner"].iloc[0] == "1.0000"
+    assert comp_df.loc[comp_df["Parameter"] == "Places", "Heuristics Miner"].iloc[0] != "-"
+    assert window._discovery_view._export_comp_btn.isEnabled() is True
+
+    # Export active log to XES asynchronously
+    out_xes = tmp_path / "exported_sublog.xes"
+    assert controller.export_active_log_xes(out_xes) is True
+    _pump_events_until_idle(controller)
+    assert out_xes.exists()
+
     # Case Explorer dynamic activity filter: hides preset combo when no presets ran
     explorer = window._explorer_view
     assert explorer._source_combo.isVisible() is False

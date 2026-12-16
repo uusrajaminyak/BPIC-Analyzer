@@ -11,7 +11,7 @@ import pm4py
 from bpic17_analyzer.core.constants import ACTIVITY_COL
 from bpic17_analyzer.core.models import LogContext
 
-DiscoveryAlgorithm = Literal["alpha", "inductive"]
+DiscoveryAlgorithm = Literal["alpha", "heuristics", "inductive"]
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,10 @@ class DiscoveryResult:
     arc_count: int
     activity_frequencies: dict[str, int] = field(default_factory=dict)
 
+    @property
+    def visible_transition_count(self) -> int:
+        return max(0, int(self.transition_count) - int(self.silent_transition_count))
+
 
 def discover_alpha(
     log_ctx: LogContext,
@@ -55,6 +59,46 @@ def discover_alpha(
         algorithm="alpha",
         algorithm_label="Alpha Miner (Default)",
         parameters={},
+        net=net,
+        initial_marking=initial_marking,
+        final_marking=final_marking,
+        discovery_time_seconds=discovery_time,
+        log_ctx=log_ctx,
+        is_filtered=is_filtered,
+        filter_desc=filter_desc,
+    )
+
+
+def discover_heuristics(
+    log_ctx: LogContext,
+    *,
+    is_filtered: bool = False,
+    filter_desc: str = "Full Log",
+    dependency_threshold: float = 0.5,
+    and_threshold: float = 0.65,
+    loop_two_threshold: float = 0.5,
+) -> DiscoveryResult:
+    """Discover a Petri net using PM4Py Heuristics Miner with default parameters."""
+    _validate_non_empty_log(log_ctx)
+    events_df = log_ctx.events_df
+
+    t0 = time.perf_counter()
+    net, initial_marking, final_marking = pm4py.discover_petri_net_heuristics(
+        events_df,
+        dependency_threshold=dependency_threshold,
+        and_threshold=and_threshold,
+        loop_two_threshold=loop_two_threshold,
+    )
+    discovery_time = time.perf_counter() - t0
+
+    return _build_discovery_result(
+        algorithm="heuristics",
+        algorithm_label="Heuristics Miner (Default)",
+        parameters={
+            "dependency_threshold": float(dependency_threshold),
+            "and_threshold": float(and_threshold),
+            "loop_two_threshold": float(loop_two_threshold),
+        },
         net=net,
         initial_marking=initial_marking,
         final_marking=final_marking,

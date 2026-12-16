@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+import pm4py
 
-from bpic17_analyzer.core.models import AnalysisResult
+from bpic17_analyzer.core.constants import CASE_ID_COL, INTERNAL_COLUMNS
+from bpic17_analyzer.core.models import AnalysisResult, LogContext
 
 SUMMARY_EXPORT_COLUMNS: list[str] = [
     "exercise_code",
@@ -106,6 +108,13 @@ def export_discovery_evaluation_csv(
         "discovery_time_seconds": f"{discovery.discovery_time_seconds:.6f}",
         "places": int(discovery.place_count),
         "transitions": int(discovery.transition_count),
+        "visible_transitions": int(
+            getattr(
+                discovery,
+                "visible_transition_count",
+                discovery.transition_count - discovery.silent_transition_count,
+            )
+        ),
         "silent_transitions": int(discovery.silent_transition_count),
         "arcs": int(discovery.arc_count),
         "soundness_status": sound_status,
@@ -122,4 +131,32 @@ def export_discovery_evaluation_csv(
     }
     df = pd.DataFrame([row])
     df.to_csv(path, index=False, encoding="utf-8-sig")
+    return path
+
+
+def export_log_xes(
+    log_ctx: LogContext,
+    output_path: Path | str,
+) -> Path:
+    """Export the active/filtered event log to a standard XES file via pm4py.write_xes."""
+    if log_ctx.events_df.empty:
+        raise ValueError("Cannot export XES: active event log contains 0 events.")
+
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    drop_cols = [c for c in INTERNAL_COLUMNS if c in log_ctx.events_df.columns]
+    export_df = log_ctx.events_df.drop(columns=drop_cols).copy()
+    pm4py.write_xes(export_df, str(path), case_id_key=CASE_ID_COL)
+    return path
+
+
+def export_comparison_csv(
+    comparison_df: pd.DataFrame,
+    output_path: Path | str,
+) -> Path:
+    """Export the multi-algorithm comparison table to UTF-8 BOM CSV."""
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    comparison_df.to_csv(path, index=False, encoding="utf-8-sig")
     return path

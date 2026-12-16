@@ -35,7 +35,7 @@ class LogContext:
 
 @dataclass(frozen=True)
 class OverviewResult:
-    """Summary metrics and activity frequencies computed from a full LogContext."""
+    """Summary metrics, activity frequencies, and process variants computed from a LogContext."""
 
     total_cases: int
     total_events: int
@@ -44,6 +44,8 @@ class OverviewResult:
     mean_cycle_time_days: float
     median_cycle_time_days: float
     activity_frequency_df: pd.DataFrame
+    variant_count: int = 0
+    variants_df: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 @dataclass(frozen=True)

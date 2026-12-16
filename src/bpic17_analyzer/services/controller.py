@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 from PySide6.QtCore import QObject, QThreadPool, Signal
 
 from bpic17_analyzer.core.analyzers.ex11_7 import analyze_exercise_11_7
@@ -16,12 +17,15 @@ from bpic17_analyzer.core.discovery import (
     DiscoveryAlgorithm,
     DiscoveryResult,
     discover_alpha,
+    discover_heuristics,
     discover_inductive,
 )
 from bpic17_analyzer.core.evaluation import EvaluationResult, evaluate_model
 from bpic17_analyzer.core.exporter import (
     export_cases_csv,
+    export_comparison_csv,
     export_discovery_evaluation_csv,
+    export_log_xes,
     export_summary_csv,
 )
 from bpic17_analyzer.core.filters import (
@@ -50,6 +54,7 @@ class AppStateController(QObject):
     discoveryCompleted = Signal(object, object)  # (DiscoveryResult, PetriGraphLayout)
     evaluationCleared = Signal()
     evaluationCompleted = Signal(object)  # (EvaluationResult)
+    comparisonUpdated = Signal(object)  # pd.DataFrame (Alpha | Heuristics | Inductive)
     exportCompleted = Signal(str)  # output file path string
     errorOccurred = Signal(str)
 
@@ -70,10 +75,11 @@ class AppStateController(QObject):
         # Stage 1 exercise cache
         self._results: dict[str, AnalysisResult] = {}
 
-        # Stage 2 single active model & evaluation (strict anti-stale policy)
+        # Stage 2 single active model & evaluation + per-active-log comparison registry
         self._active_discovery: DiscoveryResult | None = None
         self._active_layout: PetriGraphLayout | None = None
         self._active_evaluation: EvaluationResult | None = None
+        self._comparison_records: dict[str, tuple[DiscoveryResult, EvaluationResult | None]] = {}
 
     @property
     def is_busy(self) -> bool:
@@ -200,11 +206,12 @@ class AppStateController(QObject):
             if is_filtered and self._active_filter_summary
             else "Full Log"
         )
-        label = (
-            "Alpha Miner (Default)"
-            if algorithm == "alpha"
-            else "Inductive Miner (noise_threshold=0.0)"
-        )
+        label_map = {
+            "alpha": "Alpha Miner (Default)",
+            "heuristics": "Heuristics Miner (Default)",
+            "inductive": "Inductive Miner (noise_threshold=0.0)",
+        }
+        label = label_map.get(algorithm, str(algorithm))
         return self._launch_task(
             task_id=f"discover_{algorithm}",
             busy_label=f"Discovering Petri net with {label}...",
@@ -253,6 +260,97 @@ class AppStateController(QObject):
             busy_label=f"Exporting experiment report to {path.name}...",
             fn=export_discovery_evaluation_csv,
             args=(self._active_discovery, self._active_evaluation, path),
+            on_success=self._handle_export_success,
+            on_error=self._handle_generic_error,
+        )
+
+    def export_active_log_xes(self, output_path: Path | str) -> bool:
+        """Export the active/filtered event log to a standard .xes file asynchronously."""
+        if self._active_log_ctx is None or self._active_log_ctx.events_df.empty:
+            self.errorOccurred.emit("Active event log is empty; cannot export XES.")
+            return False
+        path = Path(output_path)
+        ctx = self._active_log_ctx
+        return self._launch_task(
+            task_id="export_active_log_xes",
+            busy_label=f"Exporting XES sublog to {path.name}...",
+            fn=export_log_xes,
+            args=(ctx, path),
+            on_success=self._handle_export_success,
+            on_error=self._handle_generic_error,
+        )
+
+    def build_comparison_df(self) -> pd.DataFrame:
+        """Build the 3-algorithm comparison table (Alpha | Heuristics | Inductive) for active log."""
+        alg_cols: list[tuple[str, str]] = [
+            ("alpha", "Alpha Miner"),
+            ("heuristics", "Heuristics Miner"),
+            ("inductive", "Inductive Miner"),
+        ]
+
+        def _fmt_metric(ev: EvaluationResult | None, attr: str) -> str:
+            if ev is None:
+                return "-"
+            m = getattr(ev, attr, None)
+            if m is None:
+                return "-"
+            if m.status == "OK" and m.value is not None:
+                return f"{m.value:.4f}"
+            return "N/A"
+
+        def _fmt_sound(ev: EvaluationResult | None) -> str:
+            if ev is None:
+                return "-"
+            return str(ev.soundness.status)
+
+        def _col_values(alg_key: str) -> list[str]:
+            rec = self._comparison_records.get(alg_key)
+            if rec is None:
+                return ["-"] * 10
+            disc, ev = rec
+            return [
+                _fmt_sound(ev),
+                _fmt_metric(ev, "fitness"),
+                _fmt_metric(ev, "precision"),
+                _fmt_metric(ev, "generalization"),
+                _fmt_metric(ev, "simplicity"),
+                f"{disc.place_count:,}",
+                f"{disc.visible_transition_count:,}",
+                f"{disc.silent_transition_count:,}",
+                f"{disc.arc_count:,}",
+                f"{disc.discovery_time_seconds:.4f}",
+            ]
+
+        data: dict[str, list[str]] = {
+            "Parameter": [
+                "Soundness",
+                "Fitness",
+                "Precision",
+                "Generalization",
+                "Simplicity",
+                "Places",
+                "Visible Transitions",
+                "Silent Transitions (tau)",
+                "Arcs",
+                "Discovery Time (s)",
+            ]
+        }
+        for key, col_name in alg_cols:
+            data[col_name] = _col_values(key)
+        return pd.DataFrame(data)
+
+    def export_comparison_table(self, output_path: Path | str) -> bool:
+        """Export the 3-algorithm comparison table to UTF-8 BOM CSV asynchronously."""
+        if not self._comparison_records:
+            self.errorOccurred.emit("Run discovery on at least one model before exporting comparison.")
+            return False
+        path = Path(output_path)
+        comp_df = self.build_comparison_df()
+        return self._launch_task(
+            task_id="export_comparison_table",
+            busy_label=f"Exporting comparison table to {path.name}...",
+            fn=export_comparison_csv,
+            args=(comp_df, path),
             on_success=self._handle_export_success,
             on_error=self._handle_generic_error,
         )
@@ -367,7 +465,9 @@ class AppStateController(QObject):
 
     def _clear_derived_state(self) -> None:
         self._results.clear()
+        self._comparison_records.clear()
         self._clear_discovery_and_evaluation()
+        self.comparisonUpdated.emit(self.build_comparison_df())
 
     def _run_single_exercise(
         self,
@@ -453,6 +553,8 @@ class AppStateController(QObject):
     ) -> tuple[DiscoveryResult, PetriGraphLayout]:
         if algorithm == "alpha":
             disc = discover_alpha(ctx, is_filtered=is_filtered, filter_desc=filter_desc)
+        elif algorithm == "heuristics":
+            disc = discover_heuristics(ctx, is_filtered=is_filtered, filter_desc=filter_desc)
         else:
             disc = discover_inductive(
                 ctx,
@@ -536,15 +638,24 @@ class AppStateController(QObject):
         self._active_discovery = disc
         self._active_layout = layout
         self._active_evaluation = None
+        self._comparison_records[disc.algorithm] = (disc, None)
         self.discoveryCompleted.emit(disc, layout)
+        self.comparisonUpdated.emit(self.build_comparison_df())
         self.statusMessage.emit(
             f"Discovered {disc.algorithm_label} in {disc.discovery_time_seconds:.4f}s "
-            f"({disc.place_count} places, {disc.transition_count} transitions, {disc.arc_count} arcs)."
+            f"({disc.place_count} places, {disc.visible_transition_count} visible / "
+            f"{disc.silent_transition_count} tau transitions, {disc.arc_count} arcs)."
         )
 
     def _handle_evaluation_success(self, _tid: str, payload: Any) -> None:
         ev: EvaluationResult = payload
         self._active_evaluation = ev
+        if self._active_discovery is not None:
+            self._comparison_records[self._active_discovery.algorithm] = (
+                self._active_discovery,
+                ev,
+            )
+            self.comparisonUpdated.emit(self.build_comparison_df())
         self.evaluationCompleted.emit(ev)
         self.statusMessage.emit(
             f"Evaluation finished in {ev.evaluation_time_seconds:.2f}s "
